@@ -46,7 +46,7 @@ Every turn runs `claude -p --output-format stream-json --verbose --include-parti
 | :- | :- | :- |
 | Ask | `--tools Read,Grep,Glob,AskUserQuestion`, strict MCP config, no slash commands, hooks disabled | Default deny; reads inside the folder pass, reads outside ask unless a saved permission covers them |
 | Plan | Ask, plus the plan tool unless the plan is locked | Same as Ask |
-| Agent | Default tools, `ask` rules for the edit tools, saved allow rules, tool hooks, optional sandbox | Edits inside the folder pass; protected paths, outside paths, commands, web and external tools ask, except what a saved permission or Auto approves (see Permission flow) |
+| Agent | Default tools, `ask` rules for the edit tools, saved allow rules, tool hooks, optional sandbox | Edits inside the folder pass; protected paths (inside the folder, those `agentCanopy.agent.protectedEdits` keeps: `.git` and `.env` files by default), outside paths, commands, web and external tools ask, except what a saved permission or Auto approves (see Permission flow) |
 
 The model list comes from `listModels(customModels, known)` on the provider. `known` holds the full model ids learned from earlier turns. They are kept by `src/core/session/learned-models.ts` in the global storage directory (`learned-models.json`, alias to id per provider). The store fails open and is used for display only. The controller learns an id when a turn completes, from the `model` of the `session` event, when the turn used an alias or `default`; a turn that fails or is stopped teaches nothing.
 
