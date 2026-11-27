@@ -4,7 +4,7 @@
   "version": "0.1.8",
   "description": "AI coding agents in standard VS Code: Ask, Plan and Agent modes with reviewable changes",
   "license": "MIT",
-  "publisher": "agentcanopy-local",
+  "publisher": "canopy",
   "engines": {
     "vscode": "^1.106.0"
   },

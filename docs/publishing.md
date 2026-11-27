@@ -13,15 +13,19 @@ npm run package
 
 What goes into the VSIX is decided by `.vscodeignore`, which excludes everything and then adds back `dist/**/*.js`, `dist/**/*.css`, `dist/**/*.ttf`, `dist/THIRD_PARTY_LICENSES.txt`, `media/**`, `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md` and `SECURITY.md`. List the files with `npx vsce ls --no-dependencies`.
 
-## Choose a publisher id
+## Publisher id
 
-The `publisher` in `package.json` is a placeholder, `agentcanopy-local`. The Marketplace needs a publisher you own. Create one in the Marketplace's publisher management page, then build with:
+The publisher is `canopy`, set in `package.json`, so the extension's id on the Marketplace is `canopy.agentcanopy`. Versions up to 0.1.8 were built with the placeholder publisher `agentcanopy-local`. VS Code treats `agentcanopy-local.agentcanopy` as a different extension: uninstall it before installing `canopy.agentcanopy`. Its conversations, plans and checkpoints are in folders named after the old id (`globalStorage/agentcanopy-local.agentcanopy/` and the matching folders under `workspaceStorage/`) and are not carried over.
+
+To build under a different publisher without editing `package.json`, for example a fork, set `AGENTCANOPY_PUBLISHER`:
 
 ```sh
-AGENTCANOPY_PUBLISHER=<your-publisher-id> npm run package
+AGENTCANOPY_PUBLISHER=<other-publisher-id> npm run package
 ```
 
-`scripts/package.mjs` writes the id into `package.json` for the duration of the build and restores the file afterwards, so the repository keeps the placeholder. The extension's id on the Marketplace is `<publisher>.agentcanopy`.
+`scripts/package.mjs` writes the id into `package.json` for the duration of the build and restores the file afterwards.
+
+If you also publish to Open VSX, the namespace there must be `canopy` too, or the extension has a different id on Open VSX.
 
 ## Add repository metadata
 
@@ -57,8 +61,6 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run package
-        env:
-          AGENTCANOPY_PUBLISHER: <your-publisher-id>
       - run: npx @vscode/vsce publish --oidc --packagePath agentcanopy-*.vsix
 ```
 
@@ -75,7 +77,7 @@ The workflow above is a sketch of this project's setup, not a tested file. This 
 - [ ] **The name is free.** Confirm that "AgentCanopy" is not taken on the Marketplace and is not someone's trademark. This project has not checked either.
 - [ ] **Anthropic's terms.** Review Anthropic's current terms for products that run Claude Code. When the implementation plan was written (2026-11-10), Anthropic's legal page said that running Claude Code in a product requires agreeing to Anthropic's Commercial Terms of Service. Whether that applies to you as publisher is your decision; this project has not made it. Also check what the terms say today about subscription use through third-party tools, since Anthropic reserves the right to change billing and enforcement.
 - [ ] **Names and logos.** The extension name, description, categories, icon, screenshots and listing text must not use another company's name as part of the product name or feature names, or any company logo. The README describes Claude Code in plain text and states that AgentCanopy is not affiliated with, endorsed by or sponsored by Anthropic or Cursor. Keep that.
-- [ ] **Publisher and metadata.** Publisher id chosen, `repository`, `homepage` and `bugs` added, `version` set, and "Unreleased" in `CHANGELOG.md` renamed to the version and date.
+- [ ] **Publisher and metadata.** Publisher `canopy` exists on the Marketplace and you can publish to it, `repository`, `homepage` and `bugs` added, `version` set, and "Unreleased" in `CHANGELOG.md` renamed to the version and date.
 - [ ] **Security contact works.** Private security advisories are enabled on the repository, as `SECURITY.md` says.
 - [ ] **Full test suites pass.** `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run build` and `npm run test:integration`, and `npm run test:live` against your own Claude Code account if you changed anything that talks to the CLI.
 - [ ] **CI has run on all three systems.** The workflow in `.github/workflows/ci.yml` has not been run yet, so Windows and Linux are unverified. Consider publishing with `--pre-release` until it has.

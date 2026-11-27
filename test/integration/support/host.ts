@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { HostTestApi } from '../../../src/vscode/host';
 
-export const EXTENSION_ID = 'agentcanopy-local.agentcanopy';
+export const EXTENSION_ID = 'canopy.agentcanopy';
 
 /** Activates the extension and returns what it exports in test mode. */
 export async function activateExtension(): Promise<HostTestApi> {
