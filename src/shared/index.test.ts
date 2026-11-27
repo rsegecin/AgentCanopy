@@ -26,6 +26,10 @@ describe('shared contracts', () => {
     expect(ViewStateSchema.parse(EMPTY_VIEW_STATE)).toEqual(EMPTY_VIEW_STATE);
   });
 
+  it('defaults a new conversation to Fable orchestrating and delegating', () => {
+    expect(DEFAULT_SETTINGS.defaultModel).toBe('fable+delegate');
+  });
+
   it('has the Auto settings, on and off by default', () => {
     expect(DEFAULT_SETTINGS).toMatchObject({ agentAuto: true, agentAutoWebTools: true });
     expect(EMPTY_VIEW_STATE.agentAuto).toEqual({ offered: false, commands: false });

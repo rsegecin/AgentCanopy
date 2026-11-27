@@ -19,6 +19,9 @@ const ALIASES: ReadonlyArray<readonly [alias: string, id: string]> = [
   ['fable', 'claude-fable-5-2'],
 ];
 
+/** Aliases that get a built-in "orchestrate and delegate" entry, in selector order. */
+const DELEGATE_ALIASES: readonly string[] = ['fable', 'opus'];
+
 const DEFAULT_LABEL = 'Default (Claude Code decides)';
 
 /**
@@ -73,13 +76,14 @@ export function claudeModels(
     add({ id: alias, label, custom: false, resolved: id ?? tableId });
   }
 
-  const fable = byId.get('fable');
-  if (fable) {
+  for (const alias of DELEGATE_ALIASES) {
+    const base = byId.get(alias);
+    if (!base) continue;
     models.push({
-      id: delegateChoice('fable'),
-      label: delegateLabel(fable.label),
+      id: delegateChoice(alias),
+      label: delegateLabel(base.label),
       custom: false,
-      ...(fable.resolved === undefined ? {} : { resolved: fable.resolved }),
+      ...(base.resolved === undefined ? {} : { resolved: base.resolved }),
     });
   }
 

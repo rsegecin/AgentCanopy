@@ -566,19 +566,25 @@ describe('claudeModels', () => {
         custom: false,
         resolved: 'claude-fable-5-2',
       },
+      {
+        id: 'opus+delegate',
+        label: 'Opus 5.5 · orchestrate and delegate',
+        custom: false,
+        resolved: 'claude-opus-5-5',
+      },
     ]);
   });
 
   it('appends custom ids without duplicates', () => {
     const models = claudeModels(['my-model', ' my-model ', 'sonnet', '', 'other']);
-    expect(models.slice(6)).toEqual([
+    expect(models.slice(7)).toEqual([
       { id: 'my-model', label: 'my-model', custom: true },
       { id: 'other', label: 'other', custom: true },
     ]);
-    expect(models).toHaveLength(8);
+    expect(models).toHaveLength(9);
   });
 
-  it('a learned id sets the label and resolved of its alias, and the delegate entry follows fable', () => {
+  it('a learned id sets the label and resolved of its alias, and each delegate entry follows its alias', () => {
     const models = claudeModels([], { opus: 'claude-opus-6', fable: 'claude-fable-6-1-20270101' });
     expect(models.find((m) => m.id === 'opus')).toEqual({
       id: 'opus',
@@ -595,6 +601,12 @@ describe('claudeModels', () => {
       label: 'Fable 6.1 · orchestrate and delegate',
       custom: false,
       resolved: 'claude-fable-6-1-20270101',
+    });
+    expect(models.find((m) => m.id === 'opus+delegate')).toEqual({
+      id: 'opus+delegate',
+      label: 'Opus 6 · orchestrate and delegate',
+      custom: false,
+      resolved: 'claude-opus-6',
     });
     expect(models.find((m) => m.id === 'sonnet')?.label).toBe('Sonnet 5.5');
   });
@@ -671,13 +683,7 @@ describe('claudeModels', () => {
       ],
       { sonnet: 'claude-sonnet-6' },
     );
-    expect(models.slice(6)).toEqual([
-      {
-        id: 'opus+delegate',
-        label: 'Opus 5.5 · orchestrate and delegate',
-        custom: true,
-        resolved: 'claude-opus-5-5',
-      },
+    expect(models.slice(7)).toEqual([
       { id: 'default+delegate', label: 'Default · orchestrate and delegate', custom: true },
       { id: 'my-model+delegate', label: 'my-model · orchestrate and delegate', custom: true },
       {
@@ -690,6 +696,9 @@ describe('claudeModels', () => {
     // 'fable+delegate' is the built-in entry and is listed once.
     expect(models.filter((m) => m.id === 'fable+delegate')).toHaveLength(1);
     expect(models.find((m) => m.id === 'fable+delegate')?.custom).toBe(false);
+    // So is 'opus+delegate'.
+    expect(models.filter((m) => m.id === 'opus+delegate')).toHaveLength(1);
+    expect(models.find((m) => m.id === 'opus+delegate')?.custom).toBe(false);
   });
 
   it('returns fresh objects on every call', () => {
@@ -698,7 +707,7 @@ describe('claudeModels', () => {
     first.pop();
     const second = claudeModels(['x']);
     expect(second[1]?.label).toBe('Sonnet 5.5');
-    expect(second).toHaveLength(7);
+    expect(second).toHaveLength(8);
   });
 });
 

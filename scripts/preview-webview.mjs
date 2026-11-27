@@ -233,6 +233,12 @@ const state = {
       custom: false,
       resolved: 'claude-fable-5-2',
     },
+    {
+      id: 'opus+delegate',
+      label: 'Opus 5.5 · orchestrate and delegate',
+      custom: false,
+      resolved: 'claude-opus-5-5',
+    },
   ],
   defaults: { mode: 'ask', model: 'default' },
   agentAuto: { offered: false, commands: false },

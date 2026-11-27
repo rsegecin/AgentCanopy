@@ -255,9 +255,9 @@
         },
         "agentCanopy.defaultModel": {
           "type": "string",
-          "default": "default",
+          "default": "fable+delegate",
           "scope": "machine",
-          "markdownDescription": "Model a new conversation starts with: an alias such as `sonnet`, a full model id, or `default` to let Claude Code decide. Add `+delegate` (for example `fable+delegate`) to have that model orchestrate Agent turns and hand routine work to subagents on faster models."
+          "markdownDescription": "Model a new conversation starts with: an alias such as `sonnet`, a full model id, or `default` to let Claude Code decide. Add `+delegate` to have that model orchestrate Agent turns and hand routine work to subagents on faster models. The default, `fable+delegate`, has Fable orchestrate; in Ask and Plan mode it runs as plain Fable."
         },
         "agentCanopy.customModels": {
           "type": "array",
@@ -266,7 +266,7 @@
           },
           "default": [],
           "scope": "machine",
-          "markdownDescription": "Additional model ids to offer in the model selector. An entry that ends in `+delegate`, such as `opus+delegate`, adds an \"orchestrate and delegate\" option for that model: in Agent mode it plans, decides and reviews, and hands routine work to subagents on faster models."
+          "markdownDescription": "Additional model ids to offer in the model selector. An entry that ends in `+delegate`, such as `sonnet+delegate`, adds an \"orchestrate and delegate\" option for that model: in Agent mode it plans, decides and reviews, and hands routine work to subagents on faster models."
         },
         "agentCanopy.ask.webTools": {
           "type": "boolean",

@@ -105,7 +105,7 @@ describe('the view protocol', () => {
     expect(init.state.models.map((m) => m.id)).toEqual(
       expect.arrayContaining(['default', 'sonnet', 'haiku']),
     );
-    expect(init.state.defaults).toEqual({ mode: 'ask', model: 'default' });
+    expect(init.state.defaults).toEqual({ mode: 'ask', model: 'fable+delegate' });
     expect(init.state.banners.map((b) => b.id)).toEqual(['untrusted']);
     expect(init.state.active).toBeNull();
 

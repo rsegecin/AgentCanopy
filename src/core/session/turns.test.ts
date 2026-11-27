@@ -368,6 +368,28 @@ describe('a delegate model choice', () => {
     expect(insideContext(recorded.stdin, AGENT_DELEGATE_PARAGRAPH)).toBe(true);
   });
 
+  it('runs an Agent turn on opus+delegate on the plain opus model with the delegation paragraph', async () => {
+    const h = await harness({
+      scenario: textScenario('ok'),
+      record: true,
+      policy: createPlanTestPolicy(),
+    });
+    const view = h.attach();
+    const turn = await sendAndFinish(h, view, 'build it', {
+      mode: 'agent',
+      model: 'opus+delegate',
+    });
+    expect(turn.status).toBe('completed');
+    expect(turn.model).toBe('opus+delegate');
+    expect(view.active().meta.model).toBe('opus+delegate');
+    expect(h.requests[0]?.model).toBe('opus');
+    const recorded = await h.record();
+    expect(modelFlag(recorded.argv)).toBe('opus');
+    expect(recorded.argv.join(' ')).not.toContain('delegate');
+    expect(recorded.stdin).toContain(AGENT_DELEGATE_PARAGRAPH);
+    expect(insideContext(recorded.stdin, AGENT_DELEGATE_PARAGRAPH)).toBe(true);
+  });
+
   it('adds nothing in Ask and Plan mode, and runs on the base model there too', async () => {
     for (const mode of ['ask', 'plan']) {
       const h = await harness({

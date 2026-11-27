@@ -152,7 +152,7 @@ export const EMPTY_VIEW_STATE: ViewState = {
   folders: [],
   provider: null,
   models: [],
-  defaults: { mode: 'ask', model: 'default' },
+  defaults: { mode: 'ask', model: 'fable+delegate' },
   agentAuto: { offered: false, commands: false },
   policySettings: {
     editApproval: 'auto',

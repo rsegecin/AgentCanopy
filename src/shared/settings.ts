@@ -9,7 +9,10 @@ export const SettingsSchema = z.object({
   /** Path to the `claude` executable. Empty means "find it on PATH and in the default install location". */
   claudePath: z.string(),
   defaultMode: ModeSchema,
-  /** Model alias or id. `default` lets Claude Code choose. */
+  /**
+   * Model choice for new conversations: an alias or id, optionally followed by `+delegate`
+   * (`src/shared/models.ts`). `default` lets Claude Code choose.
+   */
   defaultModel: z.string().min(1),
   customModels: z.array(z.string().min(1)),
   askWebTools: z.boolean(),
@@ -37,7 +40,7 @@ export type Settings = z.infer<typeof SettingsSchema>;
 export const DEFAULT_SETTINGS: Settings = {
   claudePath: '',
   defaultMode: 'ask',
-  defaultModel: 'default',
+  defaultModel: 'fable+delegate',
   customModels: [],
   askWebTools: false,
   strictReadOnly: false,

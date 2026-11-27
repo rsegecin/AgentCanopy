@@ -52,6 +52,14 @@ describe('package.json configuration', () => {
     }
   });
 
+  it('defaults the model choice to fable+delegate', () => {
+    expect(properties['agentCanopy.defaultModel']).toMatchObject({
+      type: 'string',
+      default: 'fable+delegate',
+      scope: 'machine',
+    });
+  });
+
   it('lists only exceptions that exist', () => {
     for (const key of Object.keys(NOT_MACHINE_SCOPED)) expect(properties[key], key).toBeDefined();
   });
