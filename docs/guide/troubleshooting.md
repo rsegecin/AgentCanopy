@@ -68,7 +68,7 @@ Messages that start "Claude Code offered tools that are not allowed in a read-on
 | :- | :- |
 | Claude Code's usage limit was reached. Try again later. | Your plan's limit |
 | Claude Code is overloaded right now. Try again in a moment. | Provider side |
-| Claude Code does not know the model "X". | Pick another model or fix `agentCanopy.defaultModel` or `agentCanopy.customModels` |
+| Claude Code does not know the model "X". | Pick another model or fix `agentCanopy.defaultModel` or `agentCanopy.customModels`. New conversations start on Fable (`fable+delegate`); if your account has no Fable, set `agentCanopy.defaultModel` to another model, or to `default` to let Claude Code decide |
 | Claude Code reports a billing problem with your account. | Check your plan or credits |
 | Claude Code could not be started. | Check that it is installed and signed in |
 | Claude Code no longer has this session. | The conversation continues with its visible messages as context |

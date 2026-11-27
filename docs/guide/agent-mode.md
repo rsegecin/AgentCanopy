@@ -185,9 +185,16 @@ Claude Code still cannot list models, so AgentCanopy does not query the provider
 
 ### Pick it
 
-Choose "Fable 5.2 · orchestrate and delegate" in the Model selector. The choice is stored as `fable+delegate`. In Agent mode, including the execution of an approved [plan](plan-mode.md#approve-and-execute), a turn with this choice runs on the named model, Fable, with the instruction added. In Ask and Plan mode and in side questions the choice runs as the plain model, Fable, because those modes have no subagent tool.
+New conversations start on "Fable 5.2 · orchestrate and delegate", unless you set `agentCanopy.defaultModel` to something else. The Model selector has two such entries:
 
-To get the same option for another model, add `<model>+delegate` to `agentCanopy.customModels`, for example `opus+delegate`. `agentCanopy.defaultModel` may also be such a choice, and `default+delegate` works too: Claude Code's default model then orchestrates.
+- "Fable 5.2 · orchestrate and delegate", stored as `fable+delegate`: Fable orchestrates. This is the default.
+- "Opus 5.5 · orchestrate and delegate", stored as `opus+delegate`: Opus orchestrates.
+
+In Agent mode, including the execution of an approved [plan](plan-mode.md#approve-and-execute), a turn with such a choice runs on the named model with the instruction added. In Ask and Plan mode and in side questions the choice runs as the plain model, Fable or Opus, because those modes have no subagent tool. So with the default, an Ask or Plan conversation runs on Fable, not on the model Claude Code would choose.
+
+Without [Auto](#auto), a delegated turn asks more often than a plain one; Permissions, below, says why.
+
+To get the same option for another model, add `<model>+delegate` to `agentCanopy.customModels`, for example `sonnet+delegate`. `agentCanopy.defaultModel` may be any such choice, and `default+delegate` works too: Claude Code's default model then orchestrates. To start new conversations as before, with no instruction and Claude Code choosing the model, set `"agentCanopy.defaultModel": "default"`. If your account has no Fable, set it to another model or to `default`: otherwise the first turn of a new conversation fails with "Claude Code does not know the model". Conversations you already have keep the model they were using.
 
 ### What the model is told
 

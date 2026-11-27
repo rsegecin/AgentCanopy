@@ -126,26 +126,26 @@ See [docs/guide/checkpoints-and-branches.md](docs/guide/checkpoints-and-branches
 
 ## Settings
 
-| Setting                                  | Default   | What it does                                                                                                                      |
-| :--------------------------------------- | :-------- | :-------------------------------------------------------------------------------------------------------------------------------- |
-| `agentCanopy.claude.path`                | empty     | Absolute path to `claude`. Empty means search the absolute entries of `PATH` and `~/.local/bin`.                                  |
-| `agentCanopy.defaultMode`                | `ask`     | Mode a new conversation starts in (`ask`, `plan`, `agent`).                                                                       |
-| `agentCanopy.defaultModel`               | `default` | Model for new conversations: an alias, a full id, or `default`. Add `+delegate` to have it orchestrate Agent turns.               |
-| `agentCanopy.customModels`               | `[]`      | Extra model ids for the model selector. `<model>+delegate` adds an "orchestrate and delegate" option for that model.              |
-| `agentCanopy.ask.webTools`               | `false`   | Let Ask and Plan use web search and fetch. Fetched pages and queries leave your machine.                                          |
-| `agentCanopy.readOnly.strict`            | `false`   | Refuse Ask and Plan turns when a plugin other than the built-in ones is loaded.                                                   |
-| `agentCanopy.agent.editApproval`         | `auto`    | `auto` applies edits inside the workspace and reviews them afterwards; `ask` asks before every edit.                              |
-| `agentCanopy.agent.alwaysAskCommands`    | `false`   | Ask before every terminal command and ignore all always-allow rules.                                                              |
-| `agentCanopy.agent.sandbox`              | `false`   | Run commands in Claude Code's sandbox (macOS, Linux, WSL2).                                                                       |
-| `agentCanopy.agent.auto.enabled`         | `true`    | Offer the Auto switch in Agent mode. Off hides it and turns Auto off in every conversation, and turning it on again arms nothing. |
-| `agentCanopy.agent.auto.webTools`        | `true`    | Let Auto also approve web fetch and web search. A fetched page can carry instructions for the agent.                              |
-| `agentCanopy.forks.exactEarlierMessages` | `true`    | Ask Claude Code to cut its session when branching from an earlier message. Uses a flag missing from Claude Code's reference.      |
-| `agentCanopy.unsavedFiles`               | `warn`    | Warn at the start of a turn when files have unsaved changes (`warn` or `ignore`).                                                 |
-| `agentCanopy.snapshots.maxFileSizeMB`    | `10`      | Largest file whose content is captured for undoing command changes.                                                               |
-| `agentCanopy.snapshots.maxTotalSizeMB`   | `512`     | Disk budget for captured content per workspace.                                                                                   |
-| `agentCanopy.snapshots.exclude`          | `[]`      | Extra paths to leave out of change tracking, in `.gitignore` syntax.                                                              |
-| `agentCanopy.checkpoints.keepOperations` | `50`      | Checkpoints kept per workspace folder.                                                                                            |
-| `agentCanopy.checkpoints.keepDays`       | `30`      | Days checkpoints are kept.                                                                                                        |
+| Setting                                  | Default          | What it does                                                                                                                                                             |
+| :--------------------------------------- | :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentCanopy.claude.path`                | empty            | Absolute path to `claude`. Empty means search the absolute entries of `PATH` and `~/.local/bin`.                                                                         |
+| `agentCanopy.defaultMode`                | `ask`            | Mode a new conversation starts in (`ask`, `plan`, `agent`).                                                                                                              |
+| `agentCanopy.defaultModel`               | `fable+delegate` | Model for new conversations: an alias, a full id, or `default` to let Claude Code decide. `+delegate` has it orchestrate Agent turns; the default has Fable orchestrate. |
+| `agentCanopy.customModels`               | `[]`             | Extra model ids for the model selector. `<model>+delegate` adds an "orchestrate and delegate" option for that model.                                                     |
+| `agentCanopy.ask.webTools`               | `false`          | Let Ask and Plan use web search and fetch. Fetched pages and queries leave your machine.                                                                                 |
+| `agentCanopy.readOnly.strict`            | `false`          | Refuse Ask and Plan turns when a plugin other than the built-in ones is loaded.                                                                                          |
+| `agentCanopy.agent.editApproval`         | `auto`           | `auto` applies edits inside the workspace and reviews them afterwards; `ask` asks before every edit.                                                                     |
+| `agentCanopy.agent.alwaysAskCommands`    | `false`          | Ask before every terminal command and ignore all always-allow rules.                                                                                                     |
+| `agentCanopy.agent.sandbox`              | `false`          | Run commands in Claude Code's sandbox (macOS, Linux, WSL2).                                                                                                              |
+| `agentCanopy.agent.auto.enabled`         | `true`           | Offer the Auto switch in Agent mode. Off hides it and turns Auto off in every conversation, and turning it on again arms nothing.                                        |
+| `agentCanopy.agent.auto.webTools`        | `true`           | Let Auto also approve web fetch and web search. A fetched page can carry instructions for the agent.                                                                     |
+| `agentCanopy.forks.exactEarlierMessages` | `true`           | Ask Claude Code to cut its session when branching from an earlier message. Uses a flag missing from Claude Code's reference.                                             |
+| `agentCanopy.unsavedFiles`               | `warn`           | Warn at the start of a turn when files have unsaved changes (`warn` or `ignore`).                                                                                        |
+| `agentCanopy.snapshots.maxFileSizeMB`    | `10`             | Largest file whose content is captured for undoing command changes.                                                                                                      |
+| `agentCanopy.snapshots.maxTotalSizeMB`   | `512`            | Disk budget for captured content per workspace.                                                                                                                          |
+| `agentCanopy.snapshots.exclude`          | `[]`             | Extra paths to leave out of change tracking, in `.gitignore` syntax.                                                                                                     |
+| `agentCanopy.checkpoints.keepOperations` | `50`             | Checkpoints kept per workspace folder.                                                                                                                                   |
+| `agentCanopy.checkpoints.keepDays`       | `30`             | Days checkpoints are kept.                                                                                                                                               |
 
 A setting that narrows Auto takes effect at once, also for a running turn: `agentCanopy.agent.alwaysAskCommands` on, `agentCanopy.agent.auto.webTools` off or `agentCanopy.agent.auto.enabled` off makes the next call ask, and it stays in effect for the rest of that turn even if you change it back. A setting that widens what runs applies from the next turn.
 
