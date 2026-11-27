@@ -91,6 +91,7 @@ describe('shared contracts', () => {
     expect(EMPTY_VIEW_STATE.permissions).toEqual({ folder: null, switches: [], saved: [] });
     expect(EMPTY_VIEW_STATE.policySettings).toEqual({
       editApproval: 'auto',
+      protectedEdits: 'git-env',
       alwaysAskCommands: false,
       askWebTools: false,
       autoOffered: false,

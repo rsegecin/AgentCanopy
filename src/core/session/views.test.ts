@@ -405,6 +405,7 @@ describe('banners', () => {
     const view = h.attach();
     expect(view.current().policySettings).toEqual({
       editApproval: 'auto',
+      protectedEdits: 'git-env',
       alwaysAskCommands: false,
       askWebTools: false,
       autoOffered: true,
@@ -415,6 +416,7 @@ describe('banners', () => {
     h.env.settingsValue = {
       ...h.env.settingsValue,
       editApproval: 'ask',
+      protectedEdits: 'none',
       alwaysAskCommands: true,
       askWebTools: true,
       agentAuto: false,
@@ -424,6 +426,7 @@ describe('banners', () => {
     h.controller.environmentChanged();
     expect(view.current().policySettings).toEqual({
       editApproval: 'ask',
+      protectedEdits: 'none',
       alwaysAskCommands: true,
       askWebTools: true,
       autoOffered: false,

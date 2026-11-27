@@ -458,7 +458,11 @@ export class TurnRun {
       ...(mode === 'agent' && this.delegate ? { delegate: true } : {}),
       // Only when Auto covers commands: with alwaysAskCommands on, commands still ask.
       ...(this.autoApplies() && !this.input.settings.alwaysAskCommands
-        ? { agentAuto: true, agentAutoWebTools: this.input.settings.agentAutoWebTools }
+        ? {
+            agentAuto: true,
+            agentAutoWebTools: this.input.settings.agentAutoWebTools,
+            agentAutoProtected: this.input.settings.protectedEdits,
+          }
         : {}),
       ...(revertedPaths.length > 0 ? { revertedPaths } : {}),
       // The execution prompt of an approved plan carries that version itself.

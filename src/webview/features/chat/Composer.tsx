@@ -6,6 +6,8 @@ import {
   MODES,
   delegateLabel,
   parseModelChoice,
+  protectedEditsPhrase,
+  stillAsksList,
 } from '../../../shared';
 import type { Mode, ModelInfo, ProviderStatus } from '../../../shared';
 import { Icon, IconButton } from '../../app/components';
@@ -93,6 +95,7 @@ function findBlocker(
   return null;
 }
 
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 export function Composer() {
   const { ui, store } = useApp();
   const post = usePost();
@@ -115,6 +118,7 @@ export function Composer() {
   const hasQueued = useViewState((s) => s.active?.queued != null);
   const autoOffered = useViewState((s) => s.agentAuto.offered);
   const autoCommands = useViewState((s) => s.agentAuto.commands);
+  const protectedEdits = useViewState((s) => s.policySettings.protectedEdits);
   const draftAuto = useViewState((s) => s.draftAgentAuto);
   const asideRunning = useViewState(
     (s) =>
@@ -317,8 +321,16 @@ export function Composer() {
   const modeDescription = (value: Mode): string =>
     value === 'agent' && autoOn
       ? autoCommands
-        ? 'Can edit files and run commands. Protected files and anything outside the folder still ask.'
-        : 'Can edit files. Commands, protected files and anything outside the folder still ask.'
+        ? `Can edit files and run commands. ${capitalize(
+            stillAsksList([protectedEditsPhrase(protectedEdits), 'anything outside the folder']),
+          )} still ${protectedEdits === 'none' ? 'asks' : 'ask'}.`
+        : `Can edit files. ${capitalize(
+            stillAsksList([
+              'commands',
+              protectedEditsPhrase(protectedEdits),
+              'anything outside the folder',
+            ]),
+          )} still ask.`
       : MODE_INFO[value].description;
 
   const textareaDescription =

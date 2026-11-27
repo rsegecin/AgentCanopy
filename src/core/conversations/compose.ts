@@ -1,4 +1,5 @@
-import type { Attachment, Mode } from '../../shared';
+import { protectedEditsPhrase, stillAsksList } from '../../shared';
+import type { Attachment, Mode, ProtectedEdits } from '../../shared';
 
 const CLOSING_TAG = '</agentcanopy-context>';
 const BLOCK_TAG = /<(\s*\/?\s*)(prior-conversation|agentcanopy-context)\b/gi;
@@ -23,6 +24,8 @@ export interface ComposeInput {
   agentAuto?: boolean;
   /** Auto also covers web fetch and web search (`agentAutoWebTools`). Only read with `agentAuto`. */
   agentAutoWebTools?: boolean;
+  /** Which protected files inside the folder still ask (`protectedEdits`). Only read with `agentAuto`; `all` when absent. */
+  agentAutoProtected?: ProtectedEdits;
   /** The user chose a delegate model choice: the model orchestrates and hands routine work to subagents. Only read in Agent mode. */
   delegate?: boolean;
 }
@@ -60,11 +63,18 @@ const STILL_ASK_END =
   'still ask the user: when one of those is declined or still waiting, do not reach the same ' +
   'result through a command.';
 
-/** The Auto paragraph. Web access is named among what still asks only when Auto does not cover it. */
-function agentAutoParagraph(webTools: boolean): string {
-  return webTools
-    ? `${AGENT_AUTO_INTRO}Protected files, paths outside the folder and other tools ${STILL_ASK_END}`
-    : `${AGENT_AUTO_INTRO}Protected files, paths outside the folder, web access and other tools ${STILL_ASK_END}`;
+/**
+ * The Auto paragraph. Web access is named among what still asks only when Auto does not cover it, and
+ * protected files only as far as `protectedEdits` keeps them asking.
+ */
+function agentAutoParagraph(webTools: boolean, protectedEdits: ProtectedEdits): string {
+  const stillAsk = stillAsksList([
+    protectedEditsPhrase(protectedEdits),
+    'paths outside the folder',
+    webTools ? undefined : 'web access',
+    'other tools',
+  ]);
+  return `${AGENT_AUTO_INTRO}${stillAsk.charAt(0).toUpperCase()}${stillAsk.slice(1)} ${STILL_ASK_END}`;
 }
 
 /** Added in Agent mode when the user chose a delegate model choice. */
@@ -85,6 +95,7 @@ function modeParagraph(
   planLocked: boolean,
   agentAuto: boolean,
   webTools: boolean,
+  protectedEdits: ProtectedEdits,
 ): string {
   switch (mode) {
     case 'ask':
@@ -105,7 +116,7 @@ function modeParagraph(
             'Never start implementing.';
     case 'agent':
       return agentAuto
-        ? agentAutoParagraph(webTools)
+        ? agentAutoParagraph(webTools, protectedEdits)
         : 'This is Agent mode. Changes are checkpointed and reviewed by the user afterwards.';
   }
 }
@@ -161,6 +172,7 @@ export function composePrompt(input: ComposeInput): string {
       input.planLocked === true,
       input.agentAuto === true,
       input.agentAutoWebTools === true,
+      input.agentAutoProtected ?? 'all',
     ),
   ];
   if (input.mode === 'agent' && input.delegate === true) sections.push(AGENT_DELEGATE_PARAGRAPH);

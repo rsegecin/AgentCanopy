@@ -256,7 +256,10 @@ describe('agent policy', () => {
       ],
       ['an absolute protected path', () => join(folder, '.env.local'), '.env.local'],
     ])('%s asks, even with editApproval auto', async (_name, path, rel) => {
-      const { decide, prompts } = setup({ answer: ALLOW_ONCE });
+      const { decide, prompts } = setup({
+        answer: ALLOW_ONCE,
+        settings: { protectedEdits: 'all' },
+      });
       const value = typeof path === 'function' ? path() : path;
       expect(await decide('Edit', { file_path: value })).toEqual(allowUser);
       expect(prompts).toHaveLength(1);
@@ -265,6 +268,61 @@ describe('agent policy', () => {
         title: 'Edit a protected file',
         detail: rel,
         choices: ['allow-once', 'deny'],
+      });
+    });
+
+    describe('protectedEdits', () => {
+      it('git-env (the default): a file under .claude is an ordinary edit inside the folder', async () => {
+        const path = { file_path: '.claude/rules/x.md' };
+        const auto = setup();
+        expect(await auto.decide('Write', path)).toEqual(allowPolicy);
+        expect(auto.prompts).toEqual([]);
+
+        const ask = setup({ answer: ALLOW_ONCE, settings: { editApproval: 'ask' } });
+        expect(await ask.decide('Write', path)).toEqual(allowUser);
+        expect(ask.prompts).toHaveLength(1);
+        expect(ask.prompts[0]).toMatchObject({ category: 'edit', choices: ['allow-once', 'deny'] });
+
+        const viaAuto = setup({ answer: DENY, auto: true, settings: { editApproval: 'ask' } });
+        expect(await viaAuto.decide('Write', path)).toEqual({
+          response: { behavior: 'allow' },
+          approval: 'auto',
+        });
+        expect(viaAuto.prompts).toEqual([]);
+      });
+
+      it.each(['.git/hooks/pre-commit', '.env.local'])(
+        'git-env (the default): %s still asks, with Auto on',
+        async (path) => {
+          const { decide, prompts } = setup({ answer: DENY, auto: true });
+          await decide('Write', { file_path: path });
+          expect(prompts).toHaveLength(1);
+          expect(prompts[0]).toMatchObject({
+            category: 'protected-path',
+            title: 'Edit a protected file',
+            choices: ['allow-once', 'deny'],
+          });
+        },
+      );
+
+      it('none: .git/config is allowed with editApproval auto', async () => {
+        const { decide, prompts } = setup({ settings: { protectedEdits: 'none' } });
+        expect(await decide('Write', { file_path: '.git/config' })).toEqual(allowPolicy);
+        expect(prompts).toEqual([]);
+      });
+
+      it('none: a path with a colon in a segment still asks', async () => {
+        const { decide, prompts } = setup({
+          answer: DENY,
+          settings: { protectedEdits: 'none' },
+        });
+        await decide('Write', { file_path: 'src/a.ts:stream' });
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({
+          category: 'protected-path',
+          title: 'Edit a protected file',
+          choices: ['allow-once', 'deny'],
+        });
       });
     });
 
@@ -1222,13 +1280,14 @@ describe('agent policy', () => {
         name: 'an edit on a protected path',
         tool: 'Edit',
         input: (d) => ({ file_path: join(d.folder, '.vscode/settings.json') }),
+        settings: { protectedEdits: 'all' },
         expected: 'asks',
       },
       {
         name: 'an edit on a protected path with editApproval ask',
         tool: 'Write',
         input: (d) => ({ file_path: join(d.folder, '.env') }),
-        settings: { editApproval: 'ask' },
+        settings: { editApproval: 'ask', protectedEdits: 'all' },
         expected: 'asks',
       },
       {
@@ -1558,7 +1617,7 @@ describe('agent policy with saved permissions', () => {
     it('a read switch and a saved read directory do not cover an edit, and protected files in the folder still ask', async () => {
       await grants.setSwitch(KEY, 'read-outside', true);
       await grants.add(KEY, { kind: 'read-directory', path: outside });
-      const { decide, prompts } = setup({ answer: DENY });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'all' } });
       expect((await decide('Write', { file_path: join(outside, 'x.txt') })).response.behavior).toBe(
         'deny',
       );
@@ -1798,9 +1857,18 @@ describe('agent policy with saved permissions', () => {
 
     it('the order is kept: a protected file inside the folder still asks, a saved directory does not matter', async () => {
       await grants.add(KEY, { kind: 'edit-directory', path: outside });
-      const { decide, prompts } = setup({ answer: DENY });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'all' } });
       await decide('Edit', { file_path: '.env' });
       expect(prompts[0]).toMatchObject({ category: 'protected-path', choices: ONCE_DENY });
+    });
+
+    it('protectedEdits none: a protected file in a directory saved for edits still asks, as the full list applies outside the folder', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'none' } });
+      await decide('Write', { file_path: join(outside, '.claude', 'rules', 'x.md') });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({ category: 'outside-workspace', choices: ONCE_DENY });
+      expect(prompts[0]).not.toHaveProperty('alwaysRule');
     });
   });
 

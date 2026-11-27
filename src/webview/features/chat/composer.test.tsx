@@ -1441,9 +1441,9 @@ describe('Composer Auto switch', () => {
   describe('the mode description', () => {
     const OFF = 'Can edit files and run tools, with your approval.';
     const WITH_COMMANDS =
-      'Can edit files and run commands. Protected files and anything outside the folder still ask.';
+      'Can edit files and run commands. .git and .env files and anything outside the folder still ask.';
     const WITHOUT_COMMANDS =
-      'Can edit files. Commands, protected files and anything outside the folder still ask.';
+      'Can edit files. Commands, .git and .env files and anything outside the folder still ask.';
     const describedBy = (name: string) =>
       document.getElementById(radio(name).getAttribute('aria-describedby') as string);
     const visibleDescription = () =>
@@ -1481,6 +1481,28 @@ describe('Composer Auto switch', () => {
         expect(describedBy('Agent')?.textContent).toBe(WITHOUT_COMMANDS);
         expect(visibleDescription()).toEqual([WITHOUT_COMMANDS]);
         expect(screen.queryByText(OFF)).toBeNull();
+      });
+
+      it.each([
+        [
+          'all',
+          'Can edit files and run commands. Protected files and anything outside the folder still ask.',
+          'Can edit files. Commands, protected files and anything outside the folder still ask.',
+        ],
+        [
+          'none',
+          'Can edit files and run commands. Anything outside the folder still asks.',
+          'Can edit files. Commands and anything outside the folder still ask.',
+        ],
+      ] as const)('follows protectedEdits %s', (protectedEdits, withCommands, withoutCommands) => {
+        const withSetting = (on: boolean, commands: boolean) => {
+          const current = state(on, commands);
+          return { ...current, policySettings: { ...current.policySettings, protectedEdits } };
+        };
+        const { init } = renderWithHost(<Composer />, withSetting(true, true));
+        expect(describedBy('Agent')?.textContent).toBe(withCommands);
+        init(withSetting(true, false), 1);
+        expect(describedBy('Agent')?.textContent).toBe(withoutCommands);
       });
     });
 

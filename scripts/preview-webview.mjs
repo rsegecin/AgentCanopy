@@ -663,6 +663,7 @@ const state = {
   },
   policySettings: {
     editApproval: 'auto',
+    protectedEdits: 'git-env',
     alwaysAskCommands: false,
     askWebTools: false,
     autoOffered: true,

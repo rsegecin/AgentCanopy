@@ -10,6 +10,8 @@ import {
   RelPathSchema,
   WebviewMessageSchema,
   parseModelChoice,
+  protectedEditsPhrase,
+  stillAsksList,
 } from '../../shared';
 import type {
   ModelInfo,
@@ -452,6 +454,7 @@ class Controller implements AppController {
       agentAuto: { offered: settings.agentAuto, commands: !settings.alwaysAskCommands },
       policySettings: {
         editApproval: settings.editApproval,
+        protectedEdits: settings.protectedEdits,
         alwaysAskCommands: settings.alwaysAskCommands,
         askWebTools: settings.askWebTools,
         autoOffered: settings.agentAuto,
@@ -1668,8 +1671,9 @@ class Controller implements AppController {
 
   /** The values of the settings the dialog that turns Auto on names, as one comparable string. */
   private autoDialogSettings(): string {
-    const { alwaysAskCommands, agentAutoWebTools, sandbox } = this.deps.env.settings();
-    return JSON.stringify([alwaysAskCommands, agentAutoWebTools, sandbox]);
+    const { alwaysAskCommands, agentAutoWebTools, sandbox, protectedEdits } =
+      this.deps.env.settings();
+    return JSON.stringify([alwaysAskCommands, agentAutoWebTools, sandbox, protectedEdits]);
   }
 
   /** The text of the dialog that turns Auto on, from the settings and capabilities of this moment. */
@@ -1707,14 +1711,25 @@ class Controller implements AppController {
       : this.state.global.provider?.capabilities.sandbox === true
         ? 'The sandbox is requested by your settings; AgentCanopy cannot verify that it is active. With Auto on, a command cannot leave it.'
         : 'The sandbox setting is on, but the sandbox is not available on this platform: commands are not sandboxed.';
+    const protectedFiles = protectedEditsPhrase(settings.protectedEdits);
+    const asks = stillAsksList([
+      protectedFiles,
+      'anything outside the folder',
+      settings.agentAutoWebTools ? undefined : 'web access',
+      'other tools',
+    ]);
     const stillAsks = settings.agentAutoWebTools
-      ? 'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).'
-      : 'Still asks: protected files, anything outside the folder, web access and other tools.';
+      ? `Still asks: ${asks}. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).`
+      : `Still asks: ${asks}.`;
+    const undo =
+      protectedFiles === undefined
+        ? 'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network.'
+        : `Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change ${protectedFiles} without asking.`;
     return [
       what,
       sandbox,
       stillAsks,
-      'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change protected files without asking.',
+      undo,
       'Auto stays on for this conversation, also for queued messages and approved plans, until you turn it off.',
     ];
   }

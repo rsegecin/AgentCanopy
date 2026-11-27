@@ -39,7 +39,7 @@ import {
   runsProjectCode,
   runsProjectCodePowerShell,
 } from './commands';
-import { isProtectedAbsolutePath, isProtectedPath } from './protected';
+import { editAsksInFolder, isProtectedAbsolutePath } from './protected';
 import { checkReadOnlyCommand } from './readonly-command';
 import { isValidRule, type RuleStore } from './rules';
 
@@ -150,19 +150,20 @@ async function runsInFolder(hook: PermissionRequest['hook'], folderPath: string)
 
 /**
  * The policy of Agent mode. Edits inside the folder go through (and are reviewed afterwards) except
- * protected files; everything with side effects outside the folder, commands, network and external
- * tools ask the user. Nothing is approved silently except what the user chose "always" for, read-only
+ * the protected files `settings.protectedEdits` keeps asking for (`editAsksInFolder`: all of them,
+ * only `.git` and `.env` files, or none; a path with a colon always asks); everything with side
+ * effects outside the folder, commands, network and external tools ask the user. Nothing is approved silently except what the user chose "always" for, read-only
  * Bash commands inside the folder (judged by `checkReadOnlyCommand` and confirmed by the hook of the
  * same call: no subagent, working directory is the folder) and, while Auto applies (`context.auto`,
  * which the user turned on in a native dialog), commands, edits inside the folder and, by setting,
- * web tools. Auto never covers protected files, anything outside the folder, MCP tools or any other
+ * web tools. Auto never covers the protected files that ask, anything outside the folder, MCP tools or any other
  * tool. `context.auto` is live: every Auto approval reads it right before it returns, never from a
  * value kept across an await.
  *
  * With `grants`, the folder's switches and saved permissions (directories, sites, PowerShell
  * commands) also approve, and `sensitiveRoots` (AgentCanopy's storage directories) always ask. A
  * directory saved for edits approves edits outside the folder in it and below, except protected files
- * and sensitive locations. A directory saved for reads never approves an edit. The
+ * (the full list, whatever `protectedEdits` says) and sensitive locations. A directory saved for reads never approves an edit. The
  * grant store is live in the same way: every approval from it reads it right before it returns, after
  * the last await, never from a value kept across one, so a removal or a switch turned off during a
  * turn applies to the next request. Without `grants` every decision is the plain one.
@@ -274,7 +275,7 @@ export function createAgentPolicy(options: {
     }
 
     const rel = toRelative(await realFolderPath(folderPath), target.real);
-    if (isProtectedPath(rel)) {
+    if (editAsksInFolder(rel, context.settings.protectedEdits)) {
       const prompt = permissionPrompt(request, {
         category: 'protected-path',
         title: 'Edit a protected file',

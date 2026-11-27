@@ -7,7 +7,7 @@ import {
   runsProjectCode,
   runsProjectCodePowerShell,
 } from './index';
-import { isProtectedAbsolutePath } from './protected';
+import { editAsksInFolder, isProtectedAbsolutePath } from './protected';
 
 describe('isProtectedPath', () => {
   it.each([
@@ -480,5 +480,32 @@ describe('runsProjectCodePowerShell', () => {
     '',
   ])('%j can run project code', (command) => {
     expect(runsProjectCodePowerShell(command)).toBe(true);
+  });
+});
+
+describe('editAsksInFolder', () => {
+  // [path, all, git-env, none]
+  it.each([
+    ['.claude/rules/a.md', true, false, false],
+    ['.vscode/tasks.json', true, false, false],
+    ['.husky/pre-commit', true, false, false],
+    ['.github/workflows/ci.yml', true, false, false],
+    ['.gitattributes', true, false, false],
+    ['.mcp.json', true, false, false],
+    ['.git/hooks/pre-commit', true, true, false],
+    ['packages/x/.git/config', true, true, false],
+    ['.GIT./hooks/x', true, true, false],
+    ['.env', true, true, false],
+    ['.env.local', true, true, false],
+    ['.ENV', true, true, false],
+    ['src/.env', true, true, false],
+    ['.envrc', false, false, false],
+    ['a.ts:stream', true, true, true],
+    ['src/a.ts', false, false, false],
+    ['pkg\\.git\\config', true, true, false],
+  ] as const)('%s -> all %s, git-env %s, none %s', (path, all, gitEnv, none) => {
+    expect(editAsksInFolder(path, 'all')).toBe(all);
+    expect(editAsksInFolder(path, 'git-env')).toBe(gitEnv);
+    expect(editAsksInFolder(path, 'none')).toBe(none);
   });
 });

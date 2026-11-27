@@ -156,6 +156,7 @@ export const EMPTY_VIEW_STATE: ViewState = {
   agentAuto: { offered: false, commands: false },
   policySettings: {
     editApproval: 'auto',
+    protectedEdits: 'git-env',
     alwaysAskCommands: false,
     askWebTools: false,
     autoOffered: false,

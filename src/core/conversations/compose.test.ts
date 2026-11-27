@@ -119,6 +119,21 @@ describe('composePrompt', () => {
     ).not.toContain('Auto');
   });
 
+  it.each([
+    ['git-env', '.git and .env files, paths outside the folder, web access and other tools'],
+    ['none', 'Paths outside the folder, web access and other tools'],
+  ] as const)('names only what agentAutoProtected %s keeps asking', (agentAutoProtected, asks) => {
+    const prompt = composePrompt({
+      mode: 'agent',
+      text: 'x',
+      attachments: none,
+      agentAuto: true,
+      agentAutoProtected,
+    });
+    expect(prompt).toContain(`${asks} still ask the user:`);
+    expect(prompt).not.toContain('Protected files');
+  });
+
   it('includes the plan block verbatim, after the mode paragraph', () => {
     const planBlock = '<plan version="3">\n  Step `one`\n</plan>';
     const { block } = split(

@@ -5,6 +5,7 @@ import type {
   FolderPermissions,
   PermissionSwitch,
   PolicySettings,
+  ProtectedEdits,
   SavedPermission,
   SavedPermissionKind,
   WebviewMessage,
@@ -40,15 +41,27 @@ const GROUPS: { kind: SavedPermissionKind; title: string }[] = [
   { kind: 'mcp-tool', title: 'Tools' },
 ];
 
-const ALWAYS_ASKS: { what: string; why: string }[] = [
+const PROTECTED_WHY = 'They can run code or change approvals later.';
+
+/** The protected-files item of "Always asks", as `agentCanopy.agent.protectedEdits` decides it. */
+const PROTECTED_ASKS: Record<ProtectedEdits, { what: string; why: string }> = {
+  all: {
+    what: 'Edits to protected files (.git, .vscode, .claude, .env and others).',
+    why: `${PROTECTED_WHY} They ask also inside a folder allowed for edits.`,
+  },
+  'git-env': {
+    what: 'Edits to .git and .env files, and to any protected file in a folder allowed for edits.',
+    why: `${PROTECTED_WHY} Review and checkpoints cannot show or undo .git and .env files.`,
+  },
+  none: { what: 'Edits to protected files in a folder allowed for edits.', why: PROTECTED_WHY },
+};
+
+const alwaysAsks = (protectedEdits: ProtectedEdits): { what: string; why: string }[] => [
   {
     what: 'Edits outside the folder, except in folders you allowed for edits.',
     why: 'Review and checkpoints cannot undo them.',
   },
-  {
-    what: 'Edits to protected files.',
-    why: 'They can run code or change approvals later. They ask also inside a folder allowed for edits.',
-  },
+  PROTECTED_ASKS[protectedEdits],
   {
     what: 'Tools that are not from a tool server, such as skills and background commands.',
     why: 'No rule for them can be checked.',
@@ -61,6 +74,12 @@ const ALWAYS_ASKS: { what: string; why: string }[] = [
 
 const onOff = (value: boolean): string => (value ? 'On' : 'Off');
 
+const PROTECTED_VALUES: Record<ProtectedEdits, string> = {
+  all: 'Ask for all',
+  'git-env': 'Ask for .git and .env',
+  none: 'Never ask',
+};
+
 const SETTINGS_ROWS: {
   label: string;
   id: string;
@@ -70,6 +89,11 @@ const SETTINGS_ROWS: {
     label: 'Edits inside the folder',
     id: 'agentCanopy.agent.editApproval',
     value: (s) => (s.editApproval === 'auto' ? 'Without asking' : 'Ask'),
+  },
+  {
+    label: 'Protected files inside the folder',
+    id: 'agentCanopy.agent.protectedEdits',
+    value: (s) => PROTECTED_VALUES[s.protectedEdits],
   },
   {
     label: 'Always ask for commands and tools',
@@ -273,7 +297,7 @@ export function PermissionsView() {
 
           <Section title="Always asks">
             <ul className="permissions-list permissions-list--plain">
-              {ALWAYS_ASKS.map((item) => (
+              {alwaysAsks(settings.protectedEdits).map((item) => (
                 <li key={item.what} className="permissions-ask">
                   <span className="permissions-label">{item.what}</span>{' '}
                   <span className="muted">{item.why}</span>

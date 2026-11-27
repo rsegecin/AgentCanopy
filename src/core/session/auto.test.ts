@@ -139,8 +139,10 @@ const APPROVES_AUTO = 'Approving also turns on Auto for this conversation.';
 const PLAN_PARAGRAPH =
   'Version 1 of "Make a file" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.';
 const AUTO_PARAGRAPH = 'This is Agent mode with Auto on.';
+const STILL_ASKS =
+  'Still asks: .git and .env files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).';
 const REVIEW_PARAGRAPH =
-  'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change protected files without asking.';
+  'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change .git and .env files without asking.';
 const STAYS_PARAGRAPH =
   'Auto stays on for this conversation, also for queued messages and approved plans, until you turn it off.';
 
@@ -523,7 +525,7 @@ describe('turning Auto on', () => {
         `${workLine(h)}\nConversation: hello`,
         'Agent turns in this conversation run terminal commands and edits inside the folder without asking for each one. Commands run with your privileges.',
         'Commands are not sandboxed.',
-        'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).',
+        STILL_ASKS,
         REVIEW_PARAGRAPH,
         STAYS_PARAGRAPH,
       ].join('\n\n'),
@@ -548,7 +550,7 @@ describe('turning Auto on', () => {
         `${workLine(h)}\nConversation: hello`,
         'Agent turns in this conversation run edits inside the folder without asking for each one. Terminal commands still ask, because agentCanopy.agent.alwaysAskCommands is on.',
         'Commands are not sandboxed.',
-        'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).',
+        STILL_ASKS,
         REVIEW_PARAGRAPH,
         STAYS_PARAGRAPH,
       ].join('\n\n'),
@@ -588,13 +590,37 @@ describe('turning Auto on', () => {
           `${workLine(h)}\nConversation: new`,
           'Agent turns in this conversation run terminal commands and edits inside the folder without asking for each one. Commands run with your privileges.',
           sentence,
-          'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).',
+          STILL_ASKS,
           REVIEW_PARAGRAPH,
           STAYS_PARAGRAPH,
         ].join('\n\n'),
       },
     ]);
   });
+
+  it.each([
+    [
+      'all',
+      'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).',
+      'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change protected files without asking.',
+    ],
+    [
+      'none',
+      'Still asks: anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).',
+      'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network.',
+    ],
+  ] as const)(
+    'names what protectedEdits %s keeps asking and what a command can change',
+    async (protectedEdits, stillAsks, review) => {
+      const h = await harness([text()], { settings: { protectedEdits } });
+      const view = h.attach();
+      await conversation(h, view);
+      await turnOn(h, view);
+      const paragraphs = autoDialogs(h)[0]?.detail.split('\n\n');
+      expect(paragraphs).toContain(stillAsks);
+      expect(paragraphs).toContain(review);
+    },
+  );
 
   it('writes model-written text in the dialog as plain text', async () => {
     const h = await harness([text()]);
@@ -1880,6 +1906,7 @@ describe('the settings the dialog names', () => {
     ['alwaysAskCommands', { alwaysAskCommands: true }],
     ['agentAutoWebTools', { agentAutoWebTools: false }],
     ['sandbox', { sandbox: true }],
+    ['protectedEdits', { protectedEdits: 'none' }],
   ] as const)('%s changed while the dialog is open: nothing is turned on', async (_name, patch) => {
     const h = await harness([text()]);
     const view = h.attach();
@@ -2364,7 +2391,7 @@ describe('settings changed during a turn with Auto', () => {
           webFetchSteps('toolu_3'),
         ),
       ],
-      { settings: { agentAutoWebTools: true } },
+      { settings: { agentAutoWebTools: true, protectedEdits: 'all' } },
     );
     const view = h.attach();
     await conversation(h, view);
@@ -2727,7 +2754,7 @@ describe('settings that narrow Auto, changed back during the turn', () => {
         ),
         agentScenario(webFetchSteps('toolu_4')),
       ],
-      { settings: { agentAutoWebTools: true } },
+      { settings: { agentAutoWebTools: true, protectedEdits: 'all' } },
     );
     const view = h.attach();
     await conversation(h, view);

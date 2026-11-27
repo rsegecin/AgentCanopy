@@ -153,17 +153,22 @@ describe('Permissions view: sections', () => {
       'Edits outside the folder, except in folders you allowed for edits.',
     );
     expect(items[0]?.textContent).toContain('Review and checkpoints cannot undo them.');
-    expect(items[1]?.textContent).toContain('Edits to protected files.');
-    expect(items[1]?.textContent).toContain('They ask also inside a folder allowed for edits.');
+    expect(items[1]?.textContent).toContain(
+      'Edits to .git and .env files, and to any protected file in a folder allowed for edits.',
+    );
+    expect(items[1]?.textContent).toContain(
+      'Review and checkpoints cannot show or undo .git and .env files.',
+    );
     expect(items[2]?.textContent).toContain('skills and background commands');
     expect(items[3]?.textContent).toContain("AgentCanopy's own storage");
     expect(items[3]?.textContent).toContain("reading Claude Code's memory for this folder");
   });
 
-  it('shows the six settings read-only, each with its value in words and its id', () => {
+  it('shows the seven settings read-only, each with its value in words and its id', () => {
     renderView(FULL, {
       policySettings: {
         editApproval: 'ask',
+        protectedEdits: 'git-env',
         alwaysAskCommands: true,
         askWebTools: true,
         autoOffered: false,
@@ -180,12 +185,43 @@ describe('Permissions view: sections', () => {
     );
     expect(rows).toEqual([
       ['Edits inside the folder', 'Ask', 'agentCanopy.agent.editApproval'],
+      [
+        'Protected files inside the folder',
+        'Ask for .git and .env',
+        'agentCanopy.agent.protectedEdits',
+      ],
       ['Always ask for commands and tools', 'On', 'agentCanopy.agent.alwaysAskCommands'],
       ['Web tools in Ask and Plan', 'On', 'agentCanopy.ask.webTools'],
       ['Auto offered in Agent mode', 'Off', 'agentCanopy.agent.auto.enabled'],
       ['Auto covers web tools', 'On', 'agentCanopy.agent.auto.webTools'],
       ['Sandbox for commands', 'Off', 'agentCanopy.agent.sandbox'],
     ]);
+  });
+
+  it.each([
+    [
+      'all',
+      'Ask for all',
+      'Edits to protected files (.git, .vscode, .claude, .env and others).',
+      'They ask also inside a folder allowed for edits.',
+    ],
+    [
+      'none',
+      'Never ask',
+      'Edits to protected files in a folder allowed for edits.',
+      'They can run code or change approvals later.',
+    ],
+  ] as const)('follows protectedEdits %s', (protectedEdits, value, what, why) => {
+    renderView(FULL, {
+      policySettings: { ...EMPTY_VIEW_STATE.policySettings, protectedEdits },
+    });
+    const item = within(section('Always asks')).getAllByRole('listitem')[1];
+    expect(item?.textContent).toContain(what);
+    expect(item?.textContent).toContain(why);
+    const row = Array.from(section('Settings for every project').querySelectorAll('dl > div')).find(
+      (r) => r.querySelector('code')?.textContent === 'agentCanopy.agent.protectedEdits',
+    );
+    expect(row?.querySelector('.permissions-value')?.textContent).toBe(value);
   });
 
   it('says Without asking for edits inside the folder when the setting is auto', () => {

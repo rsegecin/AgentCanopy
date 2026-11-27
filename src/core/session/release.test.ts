@@ -204,6 +204,7 @@ describe('deleting stored file contents and change history', () => {
 
   it('is refused while a configuration change waits for a decision', async () => {
     const { h, view } = await started([writes('.vscode/tasks.json', '{"version":"2.0.0"}\n')]);
+    h.env.settingsValue = { ...DEFAULT_SETTINGS, protectedEdits: 'all' };
     view.send({ type: 'turn.send', text: 'go', mode: 'agent', model: 'default' });
     await until('the prompt', () => (view.state?.active?.prompts.length ?? 0) > 0);
     const prompt = view.active().prompts[0] as PermissionPrompt;

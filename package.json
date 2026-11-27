@@ -294,6 +294,22 @@
           "scope": "machine",
           "description": "How Agent mode treats file edits inside the workspace."
         },
+        "agentCanopy.agent.protectedEdits": {
+          "type": "string",
+          "enum": [
+            "all",
+            "git-env",
+            "none"
+          ],
+          "enumDescriptions": [
+            "Ask before every edit to a protected file: .git, .vscode, .claude, .husky, .devcontainer, .github/workflows, .env, .env.*, .npmrc, .netrc, .mcp.json and .gitattributes.",
+            "Ask only for files that review and checkpoints cannot show or undo: anything in .git, and .env files.",
+            "Never ask because a file inside the workspace is protected."
+          ],
+          "default": "git-env",
+          "scope": "machine",
+          "description": "Which edits inside the workspace folder ask even when edits are applied without asking and with Auto on. Folders outside the workspace always use the full list."
+        },
         "agentCanopy.agent.alwaysAskCommands": {
           "type": "boolean",
           "default": false,

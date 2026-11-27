@@ -38,6 +38,13 @@ suite('settings', () => {
     assert.strictEqual(settings.agentAutoWebTools, false);
   });
 
+  test('protected edits are read from their key, and an invalid value falls back to git-env', async () => {
+    await change('agent.protectedEdits', 'all');
+    assert.strictEqual(readSettings().protectedEdits, 'all');
+    await change('agent.protectedEdits', 'nonsense');
+    assert.strictEqual(readSettings().protectedEdits, 'git-env');
+  });
+
   test('megabytes become bytes', async () => {
     await change('snapshots.maxFileSizeMB', 2);
     await change('snapshots.maxTotalSizeMB', 64);

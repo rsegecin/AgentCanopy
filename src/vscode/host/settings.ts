@@ -18,6 +18,7 @@ const MAPPING: Mapping = {
   askWebTools: { config: 'ask.webTools' },
   strictReadOnly: { config: 'readOnly.strict' },
   editApproval: { config: 'agent.editApproval' },
+  protectedEdits: { config: 'agent.protectedEdits' },
   alwaysAskCommands: { config: 'agent.alwaysAskCommands' },
   sandbox: { config: 'agent.sandbox' },
   agentAuto: { config: 'agent.auto.enabled' },

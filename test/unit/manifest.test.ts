@@ -60,6 +60,15 @@ describe('package.json configuration', () => {
     });
   });
 
+  it('defaults protected edits inside the folder to git-env', () => {
+    expect(properties['agentCanopy.agent.protectedEdits']).toMatchObject({
+      type: 'string',
+      enum: ['all', 'git-env', 'none'],
+      default: 'git-env',
+      scope: 'machine',
+    });
+  });
+
   it('lists only exceptions that exist', () => {
     for (const key of Object.keys(NOT_MACHINE_SCOPED)) expect(properties[key], key).toBeDefined();
   });

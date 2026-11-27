@@ -1,5 +1,6 @@
 import * as z from 'zod';
 import { FolderKeySchema } from './ids';
+import { ProtectedEditsSchema, type ProtectedEdits } from './settings';
 
 /**
  * A kind of request the user can let run without asking, for one workspace folder. Off until the user
@@ -56,6 +57,8 @@ export type FolderPermissions = z.infer<typeof FolderPermissionsSchema>;
 export const PolicySettingsSchema = z.object({
   /** `agentCanopy.agent.editApproval` */
   editApproval: z.enum(['auto', 'ask']),
+  /** `agentCanopy.agent.protectedEdits` */
+  protectedEdits: ProtectedEditsSchema,
   /** `agentCanopy.agent.alwaysAskCommands` */
   alwaysAskCommands: z.boolean(),
   /** `agentCanopy.ask.webTools` */
@@ -68,3 +71,25 @@ export const PolicySettingsSchema = z.object({
   sandbox: z.boolean(),
 });
 export type PolicySettings = z.infer<typeof PolicySettingsSchema>;
+
+/**
+ * The files inside the folder whose edits still ask under `agentCanopy.agent.protectedEdits`, as the
+ * texts that list what still asks name them. Undefined when none do.
+ */
+export function protectedEditsPhrase(value: ProtectedEdits): string | undefined {
+  switch (value) {
+    case 'all':
+      return 'protected files';
+    case 'git-env':
+      return '.git and .env files';
+    case 'none':
+      return undefined;
+  }
+}
+
+/** `a, b and c` from the items that are defined: the texts that list what still asks. */
+export function stillAsksList(items: (string | undefined)[]): string {
+  const kept = items.filter((item): item is string => item !== undefined);
+  const last = kept.pop() ?? '';
+  return kept.length > 0 ? `${kept.join(', ')} and ${last}` : last;
+}

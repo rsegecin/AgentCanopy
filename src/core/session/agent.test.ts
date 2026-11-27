@@ -254,6 +254,11 @@ function autoEdits(h: Harness): void {
   h.env.settingsValue = { ...DEFAULT_SETTINGS, editApproval: 'auto' };
 }
 
+/** Every protected file asks, as the tests that edit `.vscode/tasks.json` rely on. */
+function allProtected(h: Harness): void {
+  h.env.settingsValue = { ...DEFAULT_SETTINGS, protectedEdits: 'all' };
+}
+
 describe('Agent mode with the default policy and tracker', () => {
   it('lets an edit inside the folder through without a prompt and attributes it to the agent tool', async () => {
     const h = await harness({ sequence: [writeScenario('a.txt', 'hello')] });
@@ -372,6 +377,7 @@ describe('Agent mode with the default policy and tracker', () => {
     const h = await harness({
       sequence: [writeScenario('.vscode/tasks.json', '{"version":"2.0.0"}'), textScenarioSpec()],
     });
+    allProtected(h);
     const view = h.attach();
     sendAgent(view);
     const prompt = await answer(view, 'allow-once');
@@ -427,10 +433,29 @@ describe('Agent mode with the default policy and tracker', () => {
     view.expectMirror();
   });
 
+  it('writes a configuration file without a prompt under the default protectedEdits, and still flags it', async () => {
+    const h = await harness({
+      sequence: [writeScenario('.vscode/tasks.json', '{"version":"2.0.0"}'), textScenarioSpec()],
+    });
+    const view = h.attach();
+    sendAgent(view);
+    await finishedTurn(h, view);
+    expect(view.active().prompts).toEqual([]);
+    expect(await fs.readFile(join(h.workspace, '.vscode', 'tasks.json'), 'utf8')).toBe(
+      '{"version":"2.0.0"}',
+    );
+    await until('the change', () => view.current().review.configChanges.length === 1);
+    expect(view.current().review.configChanges[0]).toMatchObject({
+      displayPath: '.vscode/tasks.json',
+      changeType: 'created',
+    });
+  });
+
   it('keeps a message queued behind a turn that left configuration changes pending, until they are dealt with', async () => {
     const h = await harness({
       sequence: [writeScenario('.vscode/tasks.json', '{"version":"2.0.0"}'), textScenarioSpec()],
     });
+    allProtected(h);
     const view = h.attach();
     sendAgent(view);
     // The turn waits for the answer: send the next message meanwhile.
@@ -473,6 +498,7 @@ describe('Agent mode with the default policy and tracker', () => {
         { scenario: { steps: [...streamedText(['working']), { hang: true }] } },
       ],
     });
+    allProtected(h);
     const view = h.attach();
     sendAgent(view);
     await answer(view, 'allow-once');
@@ -509,6 +535,7 @@ describe('Agent mode with the default policy and tracker', () => {
     const h = await harness({
       sequence: [writeScenario('.vscode/tasks.json', '{"version":"2.0.0"}'), textScenarioSpec()],
     });
+    allProtected(h);
     const view = h.attach();
     sendAgent(view);
     await answer(view, 'allow-once');
@@ -555,6 +582,7 @@ describe('Agent mode with the default policy and tracker', () => {
         textScenarioSpec(),
       ],
     });
+    allProtected(h);
     const view = h.attach();
     sendAgent(view);
     await answer(view, 'allow-once');
@@ -627,6 +655,7 @@ describe('Agent mode with the default policy and tracker', () => {
         textScenarioSpec(),
       ],
     });
+    allProtected(h);
     const view = h.attach();
     view.send({
       type: 'turn.send',
@@ -684,6 +713,7 @@ describe('Agent mode with the default policy and tracker', () => {
     const h = await harness({
       sequence: [submitPlanScenario(), writeScenario('.vscode/tasks.json', '{"version":"2.0.0"}')],
     });
+    allProtected(h);
     const view = h.attach();
     const plan = await planned(h, view);
     const turns = view.active().turns.length;

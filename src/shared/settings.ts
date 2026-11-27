@@ -2,6 +2,14 @@ import * as z from 'zod';
 import { ModeSchema } from './modes';
 
 /**
+ * Which edits inside the workspace folder ask as protected files (`agentCanopy.agent.protectedEdits`).
+ * `all`: the whole protected list. `git-env`: only `.git` and `.env` files, which review and
+ * checkpoints cannot show or undo. `none`: none. Folders outside the workspace always use the list.
+ */
+export const ProtectedEditsSchema = z.enum(['all', 'git-env', 'none']);
+export type ProtectedEdits = z.infer<typeof ProtectedEditsSchema>;
+
+/**
  * AgentCanopy settings as the core sees them. The VS Code layer reads them from configuration.
  * Everything that affects safety has machine scope there, so a repository cannot change it.
  */
@@ -20,6 +28,7 @@ export const SettingsSchema = z.object({
   strictReadOnly: z.boolean(),
   /** `auto`: workspace edits are applied and reviewed afterwards. `ask`: every edit asks first. */
   editApproval: z.enum(['auto', 'ask']),
+  protectedEdits: ProtectedEditsSchema,
   alwaysAskCommands: z.boolean(),
   sandbox: z.boolean(),
   /** Offer Agent mode's Auto switch. Off hides it and turns Auto off in every conversation. */
@@ -45,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   askWebTools: false,
   strictReadOnly: false,
   editApproval: 'auto',
+  protectedEdits: 'git-env',
   alwaysAskCommands: false,
   sandbox: false,
   agentAuto: true,
