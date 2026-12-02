@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectGarbage } from '../store';
+import { collectGarbage, isCaseInsensitiveVolume } from '../store';
 import { sha, sleep } from '../tracker/test-support';
 import {
   FAILED_MESSAGE,
@@ -463,7 +463,8 @@ describe('sequences that must be safe', () => {
     expect(await engine.entries(h.key)).toEqual([]);
   });
 
-  it('S5: a case-only rename by the user of a file the agent created is left alone', async () => {
+  it('S5: a case-only rename by the user of a file the agent created is left alone', async (ctx) => {
+    if (!(await isCaseInsensitiveVolume(h.env.root))) ctx.skip(); // two files on such a volume
     await h.turn((t) => t.edit('Readme.md', 'agent\n', 'Write'));
     await fs.rename(h.env.abs('Readme.md'), h.env.abs('README.md'));
     const before = await h.listing();

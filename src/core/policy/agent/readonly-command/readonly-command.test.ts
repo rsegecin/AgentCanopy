@@ -325,9 +325,9 @@ describe('checkReadOnlyCommand: Windows lexical rules', () => {
     const lstat = vi.spyOn(fs, 'lstat');
     const realpath = vi.spyOn(fs, 'realpath');
     expect(await reasonOf('cat /elsewhere/secret ')).toMatch(/^path-outside/);
-    expect(await reasonOf('cat Z:/elsewhere/secret', { platform: 'win32' })).toMatch(
-      /^path-outside/,
-    );
+    // A Windows PATH, or the PATH check refuses first and the path rule is never reached.
+    const win32 = { platform: 'win32' as const, env: { PATH: 'C:\\Windows\\System32' } };
+    expect(await reasonOf('cat Z:/elsewhere/secret', win32)).toMatch(/^path-outside/);
     const looked = [...lstat.mock.calls, ...realpath.mock.calls].map((call) => String(call[0]));
     expect(looked.filter((path) => path.includes('elsewhere'))).toEqual([]);
   });
