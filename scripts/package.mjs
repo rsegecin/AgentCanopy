@@ -44,7 +44,8 @@ try {
   // rewritten instead (see docs/publishing.md).
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const rewrite = manifest.repository ? [] : ['--no-rewrite-relative-links'];
-  run('npx', ['vsce', 'package', '--no-dependencies', ...rewrite]);
+  // Extra arguments go to vsce, e.g. `npm run package -- --pre-release`.
+  run('npx', ['vsce', 'package', '--no-dependencies', ...rewrite, ...process.argv.slice(2)]);
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

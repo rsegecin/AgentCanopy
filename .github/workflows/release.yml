@@ -30,7 +30,8 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
-      - run: npm run package
+      # A pre-release must be packaged as one, not only published as one.
+      - run: npm run package -- --pre-release
       # The project's vsce (3.x) has no --oidc; 4.1.1 is the first checked version that does.
       # shortcut: --pre-release until a release is checked on Windows, then drop it.
       - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --packagePath "agentcanopy-$VERSION.vsix"
