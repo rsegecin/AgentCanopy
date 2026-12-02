@@ -115,6 +115,9 @@ describe('assistant output', () => {
       cacheCreationTokens: 6,
       costUsd: 0.01,
     });
+    const logged = h.logger.entries.find((entry) => entry.message === 'turn usage');
+    expect(logged?.level).toBe('info');
+    expect(logged?.data).toMatchObject({ costUsd: 0.01 });
     view.expectMirror();
   });
 

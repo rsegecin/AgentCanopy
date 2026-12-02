@@ -265,6 +265,15 @@ export class TurnRun {
   private parentRelease: (() => void) | undefined;
   private final: FinalState | undefined;
   private usage: UsageInfo | undefined;
+  /** Model requests of this turn and their token sums, for the log. Subagent requests included. */
+  private readonly calls = {
+    count: 0,
+    subagent: 0,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
   private forkPointEventId: string | undefined;
   /** Whether the model choice asks for "orchestrate and delegate" (its `+delegate` suffix). */
   private readonly delegate: boolean;
@@ -1073,6 +1082,25 @@ export class TurnRun {
       case 'session':
         this.onSession(event);
         return undefined;
+      case 'call-usage': {
+        const calls = this.calls;
+        calls.count += 1;
+        if (event.parentToolCallId !== null) calls.subagent += 1;
+        calls.input += event.inputTokens;
+        calls.output += event.outputTokens;
+        calls.cacheRead += event.cacheReadTokens;
+        calls.cacheWrite += event.cacheCreationTokens;
+        this.logger.info('model call', {
+          turn: this.turnId,
+          model: event.model,
+          subagent: event.parentToolCallId !== null,
+          input: event.inputTokens,
+          output: event.outputTokens,
+          cacheRead: event.cacheReadTokens,
+          cacheWrite: event.cacheCreationTokens,
+        });
+        return undefined;
+      }
       case 'text-delta':
         if (event.parentToolCallId === null) {
           this.sawOutput = true;
@@ -1189,6 +1217,17 @@ export class TurnRun {
       return 'retry';
     }
     if (event.usage) this.usage = event.usage;
+    this.logger.info('turn usage', {
+      turn: this.turnId,
+      conversation: this.conversationId,
+      mode: this.input.mode,
+      session: this.session.ref.kind,
+      calls: this.calls,
+      contextTokens: event.usage?.contextTokens,
+      contextWindow: event.usage?.contextWindow,
+      costUsd: event.usage?.costUsd,
+      byModel: event.byModel,
+    });
     switch (event.outcome) {
       case 'completed':
         // The user asked to stop: a turn that happened to finish first is still shown as stopped.
