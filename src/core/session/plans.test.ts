@@ -338,14 +338,71 @@ describe('the plan in the prompt', () => {
     view.send({ type: 'plan.setLocked', conversationId: view.active().meta.id, locked: true });
     await until('the lock', () => view.active().meta.planLocked);
     await nextTurn(h, view, 'why stage 2, again?');
+    // The session already holds this plan: only a pointer to it, with this turn's lock sentence.
     const locked = (await h.record(2)).stdin;
-    expect(locked).toContain(renderPlanBlock(plan, { locked: true }));
+    expect(locked).toContain(renderPlanBlock(plan, { locked: true, unchanged: true }));
+    expect(locked).not.toContain('<current-plan version="1">');
     expect(locked).toContain('The plan is locked for this turn');
 
     await nextTurn(h, view, 'just a question', 'ask');
     const ask = (await h.record(3)).stdin;
-    expect(ask).toContain(renderPlanBlock(plan, { locked: true }));
+    expect(ask).toContain(renderPlanBlock(plan, { locked: true, unchanged: true }));
     expect(ask).toContain('This is Ask mode.');
+    view.expectMirror();
+  });
+
+  it('is sent in full again when Claude Code lost the session that held it', async () => {
+    const lost: ScenarioSpec = {
+      record: true,
+      scenario: {
+        steps: [
+          {
+            emit: {
+              type: 'result',
+              subtype: 'error_during_execution',
+              is_error: true,
+              errors: ['No conversation found with session ID: gone'],
+              session_id: '$SESSION',
+            },
+          },
+          { exit: 1 },
+        ],
+      },
+    };
+    const { h, view, plan } = await withPlan([textSpec(), lost, textSpec()]);
+    await nextTurn(h, view, 'first');
+    await nextTurn(h, view, 'second');
+    expect((await h.record(2)).stdin).toContain(
+      renderPlanBlock(plan, { locked: false, unchanged: true }),
+    );
+    expect((await h.record(3)).stdin).toContain(renderPlanBlock(plan, { locked: false }));
+  });
+
+  it('is sent in full again after Claude Code compacted the session', async () => {
+    const compacting: ScenarioSpec = {
+      record: true,
+      scenario: {
+        steps: [
+          stateEvent('running'),
+          initEvent(),
+          { emit: { type: 'system', subtype: 'compact_boundary', session_id: '$SESSION' } },
+          ...streamedText(['ok']),
+          ...resultStep('ok'),
+        ],
+      },
+    };
+    const { h, view, plan } = await withPlan([textSpec(), compacting, textSpec(), textSpec()]);
+    const full = renderPlanBlock(plan, { locked: false });
+    await nextTurn(h, view, 'first');
+    expect((await h.record(1)).stdin).toContain(full);
+    // Claude Code compacted during this turn, which still got only the pointer.
+    await nextTurn(h, view, 'second');
+    expect((await h.record(2)).stdin).toContain(
+      renderPlanBlock(plan, { locked: false, unchanged: true }),
+    );
+    expect(view.active().meta.planSent).toBeUndefined();
+    await nextTurn(h, view, 'third');
+    expect((await h.record(3)).stdin).toContain(full);
     view.expectMirror();
   });
 });

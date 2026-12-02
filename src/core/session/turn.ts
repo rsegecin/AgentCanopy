@@ -62,7 +62,7 @@ import type {
 import { SYSTEM_PROMPT_APPEND, composePrompt } from '../conversations/compose';
 import { reconstructContext } from '../conversations/reconstruct';
 import type { ConversationStore } from '../conversations/store';
-import { planToolInputSchema, renderPlanBlock } from '../plans';
+import { planBlockDigest, planToolInputSchema, renderPlanBlock } from '../plans';
 import type { PlanStore } from '../plans';
 import { ensurePrivateDir, newId, redact } from '../util';
 import { isInside } from './paths';
@@ -265,6 +265,11 @@ export class TurnRun {
   private parentRelease: (() => void) | undefined;
   private final: FinalState | undefined;
   private usage: UsageInfo | undefined;
+  private revertedPaths: string[] = [];
+  /** The digest of the plan block this turn sends in full, if it sends one. */
+  private planDigest: string | undefined;
+  /** Claude Code compacted the session during this turn: what it holds of earlier prompts is a summary. */
+  private compacted = false;
   /** Model requests of this turn and their token sums, for the log. Subagent requests included. */
   private readonly calls = {
     count: 0,
@@ -450,14 +455,22 @@ export class TurnRun {
 
   /** The prompt for the provider. Built after the turn is stored, because it asks the review for what was reverted. */
   private async composeTurnPrompt(): Promise<void> {
-    const { text, mode, attachments } = this.input;
-    const { plan, meta } = this.runtime.data;
     let revertedPaths: string[] = [];
     try {
       revertedPaths = (await this.services.revertedSinceLastTurn?.(this.input.folder.key)) ?? [];
     } catch (error) {
       this.logger.warn('the reverted files could not be listed', { error: redact(String(error)) });
     }
+    this.revertedPaths = revertedPaths;
+    this.renderPrompt();
+  }
+
+  /** Renders the prompt for the session chosen so far. Again when that session is replaced. */
+  private renderPrompt(): void {
+    const { text, mode, attachments } = this.input;
+    const { plan, meta } = this.runtime.data;
+    const revertedPaths = this.revertedPaths;
+    this.planDigest = undefined;
     this.prompt = composePrompt({
       mode,
       text: this.input.promptText ?? text,
@@ -478,7 +491,10 @@ export class TurnRun {
       ...(plan && plan.versions.length > 0 && this.input.promptText === undefined
         ? {
             // Only the Plan mode turn of an unlocked plan may change it; everywhere else it is read-only.
-            planBlock: renderPlanBlock(plan, { locked: mode !== 'plan' || meta.planLocked }),
+            planBlock: renderPlanBlock(plan, {
+              locked: mode !== 'plan' || meta.planLocked,
+              unchanged: this.planAlreadySent(plan),
+            }),
           }
         : {}),
     });
@@ -511,6 +527,39 @@ export class TurnRun {
       this.session = await this.freshSession();
     }
     // A branch that is still pending is planned just before the provider starts: see `planForkSession`.
+  }
+
+  /**
+   * Whether the session this turn resumes already holds the current plan block in full. Decided
+   * when the turn starts, because the session may still change before the provider runs.
+   */
+  private planAlreadySent(plan: PlanDoc): boolean {
+    const sent = this.runtime.data.meta.planSent;
+    const digest = planBlockDigest(plan);
+    const ref = this.session.ref;
+    const unchanged =
+      sent !== undefined &&
+      ref.kind === 'resume' &&
+      sent.sessionId === ref.sessionId &&
+      sent.digest === digest;
+    // Recorded when the turn ends, only for a block sent in full.
+    if (!unchanged) this.planDigest = digest;
+    return unchanged;
+  }
+
+  /**
+   * Remembers the plan block this session received in full, so later turns send only a pointer.
+   * Forgotten after a compaction: the summary may not keep the plan word for word.
+   */
+  private async recordPlanSent(): Promise<void> {
+    const { sessionId, planSent } = this.runtime.data.meta;
+    if (this.compacted) {
+      if (planSent !== undefined) await this.patchMeta({ planSent: undefined });
+      return;
+    }
+    // Output from the model shows the session took the prompt.
+    if (this.planDigest === undefined || sessionId === undefined || !this.sawOutput) return;
+    await this.patchMeta({ planSent: { sessionId, digest: this.planDigest } });
   }
 
   /** An approved plan's execution turn that runs in a session of its own. */
@@ -654,6 +703,8 @@ export class TurnRun {
     await this.patchMeta({ sessionId: undefined });
     this.addNotice('info', TEXT.sessionLost);
     this.session = await this.freshSession();
+    // The new session never received the plan: send it in full.
+    this.renderPrompt();
   }
 
   private async launch(plan: SessionPlan): Promise<TurnHandle> {
@@ -761,6 +812,7 @@ export class TurnRun {
 
       const message = this.assistantMessage();
       if (message) await store.putMessage(this.conversationId, message);
+      await this.recordPlanSent();
       const current = this.currentTurn();
       if (current) {
         const next: Turn = {
@@ -1180,6 +1232,7 @@ export class TurnRun {
   private onStatus(state: 'running' | 'idle' | 'compacting' | 'retrying'): void {
     switch (state) {
       case 'compacting':
+        this.compacted = true;
         this.setActivity('Compacting the conversation…');
         break;
       case 'running':

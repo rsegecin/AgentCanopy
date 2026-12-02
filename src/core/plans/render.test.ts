@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PlanContentSchema } from '../../shared';
 import type { PlanContent, PlanDoc, PlanUserDecision } from '../../shared';
 import {
+  planBlockDigest,
   planContentHash,
   renderExecutionPrompt,
   renderPlanBlock,
@@ -244,6 +245,22 @@ describe('renderPlanBlock', () => {
         "To change the plan, call submit_plan with the complete revised plan, keeping ids stable and honouring the user's decisions.",
       ),
     ).toBe(true);
+  });
+
+  it('points at the copy the session holds when unchanged, keeping the lock sentence', () => {
+    const block = renderPlanBlock(planDoc([minimalPlan('New')]), { locked: true, unchanged: true });
+    expect(block.startsWith('<current-plan version="1" unchanged="true">')).toBe(true);
+    expect(block).not.toContain('# New');
+    expect(block.endsWith('The plan is locked: do not call submit_plan in this turn.')).toBe(true);
+  });
+
+  it('has a digest that follows the plan and the decisions, not the lock', () => {
+    const base = withDecisions([{ values: ['lru'] }]);
+    expect(planBlockDigest(base)).toBe(planBlockDigest(withDecisions([{ values: ['lru'] }])));
+    expect(planBlockDigest(base)).not.toBe(planBlockDigest(withDecisions([{ values: ['fifo'] }])));
+    expect(planBlockDigest(planDoc([minimalPlan('A')]))).not.toBe(
+      planBlockDigest(planDoc([minimalPlan('B')])),
+    );
   });
 
   it('says the plan is locked when it is', () => {

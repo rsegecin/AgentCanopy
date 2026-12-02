@@ -246,6 +246,8 @@ export const ConversationMetaSchema = z.object({
   aside: AsideInfoSchema.optional(),
   planId: PlanIdSchema.optional(),
   planLocked: z.boolean(),
+  /** The plan block the provider session `sessionId` last received in full, by digest. */
+  planSent: z.object({ sessionId: z.string(), digest: z.string() }).optional(),
   /**
    * Agent mode's Auto switch: terminal commands and edits inside the folder run without a prompt for
    * each one. On only when exactly `true`; conversations stored before it existed do not have it.
