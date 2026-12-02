@@ -101,6 +101,8 @@ export interface TurnRequest {
    * which runs no tools. Absent on every other turn.
    */
   compact?: true;
+  /** Context size at which the provider compacts the session on its own. Absent: its default. */
+  autoCompactTokens?: number;
   /** An existing private directory (mode 0700) where the adapter writes this turn's config files. */
   runDir: string;
 }

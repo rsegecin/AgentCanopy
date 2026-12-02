@@ -745,6 +745,9 @@ export class TurnRun {
       host: registration.endpoint,
       systemPromptAppend: SYSTEM_PROMPT_APPEND,
       ...(this.input.compact ? { compact: true as const } : {}),
+      ...(this.input.settings.autoCompactTokens > 0
+        ? { autoCompactTokens: this.input.settings.autoCompactTokens }
+        : {}),
       runDir: this.runDir,
     };
     const handle = this.input.provider.startTurn(request);

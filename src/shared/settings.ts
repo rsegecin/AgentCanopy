@@ -39,6 +39,8 @@ export const SettingsSchema = z.object({
   exactEarlierForks: z.boolean(),
   /** Run an approved plan in a new provider session that holds only the plan. */
   planNewSession: z.boolean(),
+  /** Context size at which Claude Code compacts on its own; 0 leaves it to Claude Code. */
+  autoCompactTokens: z.union([z.literal(0), z.number().int().min(100_000)]),
   unsavedFiles: z.enum(['warn', 'ignore']),
   snapshotMaxFileBytes: z.number().int().positive(),
   snapshotMaxTotalBytes: z.number().int().positive(),
@@ -63,6 +65,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentAutoWebTools: true,
   exactEarlierForks: true,
   planNewSession: true,
+  autoCompactTokens: 200_000,
   unsavedFiles: 'warn',
   snapshotMaxFileBytes: 10 * 1024 * 1024,
   snapshotMaxTotalBytes: 512 * 1024 * 1024,

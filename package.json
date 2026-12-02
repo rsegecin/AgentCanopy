@@ -346,6 +346,13 @@
           "scope": "machine",
           "markdownDescription": "Run an approved plan in a new Claude Code session that starts with only the plan and your decisions, not the conversation that produced it. This keeps each request of the execution much smaller. Turn it off to execute in the same session as the planning."
         },
+        "agentCanopy.context.autoCompactTokens": {
+          "type": "integer",
+          "default": 200000,
+          "minimum": 0,
+          "scope": "machine",
+          "markdownDescription": "The context size, in tokens, at which Claude Code summarizes the conversation on its own (its `autoCompactWindow` setting; it compacts a little before this size). Every request re-reads the whole context, so a smaller value keeps long conversations cheaper; a larger one keeps more detail. At least `100000`; `0` leaves it to Claude Code, which for models with a 1M window waits until about 400K. Needs Claude Code 2.1.288 or later."
+        },
         "agentCanopy.unsavedFiles": {
           "type": "string",
           "enum": [

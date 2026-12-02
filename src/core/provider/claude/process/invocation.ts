@@ -152,6 +152,14 @@ function sessionArgs(request: TurnRequest): string[] {
 }
 
 function buildSettings(request: TurnRequest): Record<string, unknown> {
+  const settings = profileSettings(request);
+  if (request.autoCompactTokens !== undefined) {
+    settings.autoCompactWindow = request.autoCompactTokens;
+  }
+  return settings;
+}
+
+function profileSettings(request: TurnRequest): Record<string, unknown> {
   const { profile, host } = request;
   // Calls that Claude Code would otherwise run without asking must reach the host, which decides.
   if (profile.kind === 'read-only') {

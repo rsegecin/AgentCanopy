@@ -25,6 +25,7 @@ const MAPPING: Mapping = {
   agentAutoWebTools: { config: 'agent.auto.webTools' },
   exactEarlierForks: { config: 'forks.exactEarlierMessages' },
   planNewSession: { config: 'plan.executeInNewSession' },
+  autoCompactTokens: { config: 'context.autoCompactTokens' },
   unsavedFiles: { config: 'unsavedFiles' },
   snapshotMaxFileBytes: { config: 'snapshots.maxFileSizeMB', convert: megabytesToBytes },
   snapshotMaxTotalBytes: { config: 'snapshots.maxTotalSizeMB', convert: megabytesToBytes },
