@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
 import { errorCode, isVanished } from './internal';
+import { renameReplacing } from '../../util/files';
 
 const gzipAsync = promisify(gzip);
 const gunzipAsync = promisify(gunzip);
@@ -106,7 +107,7 @@ async function writeBlobFile(path: string, data: Buffer): Promise<void> {
   }
   await handle.close();
   try {
-    await fs.rename(tmp, path);
+    await renameReplacing(tmp, path);
   } catch (error) {
     await fs.rm(tmp, { force: true });
     throw error;

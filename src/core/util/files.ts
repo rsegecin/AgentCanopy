@@ -29,10 +29,34 @@ export async function writeFileAtomic(
   }
   await handle.close();
   try {
-    await fs.rename(tmp, path);
+    await renameReplacing(tmp, path);
   } catch (error) {
     await fs.rm(tmp, { force: true });
     throw error;
+  }
+}
+
+const RENAME_RETRIES = 10;
+const BUSY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+/**
+ * Renames `from` over `to`. On Windows the rename fails with EPERM, EACCES or EBUSY while another
+ * handle has `to` open (a reader, a virus scanner), so it is retried for about half a second.
+ */
+export async function renameReplacing(
+  from: string,
+  to: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await fs.rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (platform !== 'win32' || attempt >= RENAME_RETRIES || !BUSY_CODES.has(code)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 * attempt));
+    }
   }
 }
 
