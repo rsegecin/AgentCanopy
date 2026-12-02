@@ -494,6 +494,28 @@ async function sendAndStop(h: Harness, view: TestView, requests: number): Promis
 }
 
 describe('a branch whose first try did not work', () => {
+  it('is cut from the session the kept turn ran in, when the parent moved to a new one since', async () => {
+    const h = await harness({
+      sequence: [text('answer 1'), { scenario: SESSION_LOST }, text('answer 2'), text('b')],
+    });
+    const view = h.attach();
+    await sendAndFinish(h, view, 'question 1');
+    const firstSession = view.active().meta.sessionId;
+    await sendAndFinish(h, view, 'question 2');
+    expect(view.active().meta.sessionId).not.toBe(firstSession);
+    const first = view.active().turns[0];
+    expect(first?.sessionId).toBe(firstSession);
+    await branchAt(view, messageIds(view)[1]);
+
+    await sendAndFinish(h, view, 'a different follow-up');
+    expect(h.requests.at(-1)?.session).toMatchObject({
+      kind: 'fork',
+      fromSessionId: firstSession,
+      atProviderEventId: first?.forkPointEventId,
+    });
+    view.expectMirror();
+  });
+
   it('is planned from the parent again: a cut at the kept turn, not a copy of everything', async () => {
     const { h, view, parentSession } = await parentWithTurns(
       { sequence: answers(2, [silent, text('second try')]) },

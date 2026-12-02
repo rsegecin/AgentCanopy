@@ -37,6 +37,8 @@ export const SettingsSchema = z.object({
   agentAutoWebTools: z.boolean(),
   /** Use the provider's cut-at-message flag for forks from an earlier message when it is available. */
   exactEarlierForks: z.boolean(),
+  /** Run an approved plan in a new provider session that holds only the plan. */
+  planNewSession: z.boolean(),
   unsavedFiles: z.enum(['warn', 'ignore']),
   snapshotMaxFileBytes: z.number().int().positive(),
   snapshotMaxTotalBytes: z.number().int().positive(),
@@ -60,6 +62,7 @@ export const DEFAULT_SETTINGS: Settings = {
   agentAuto: true,
   agentAutoWebTools: true,
   exactEarlierForks: true,
+  planNewSession: true,
   unsavedFiles: 'warn',
   snapshotMaxFileBytes: 10 * 1024 * 1024,
   snapshotMaxTotalBytes: 512 * 1024 * 1024,

@@ -30,6 +30,8 @@ export const TEXT = {
   guardFailed: 'AgentCanopy could not check this turn and stopped it.',
   sessionLost:
     'Claude Code no longer has this session, so the conversation continues with its visible messages as context.',
+  planNewSession:
+    'The plan runs in a new Claude Code session that holds only the plan and your decisions, not the conversation before it.',
   policyFailed: 'AgentCanopy could not decide on this request.',
   pathOutside: 'AgentCanopy only opens files inside the workspace folders.',
   pathNotInFolder: 'That path is not inside the workspace folder.',

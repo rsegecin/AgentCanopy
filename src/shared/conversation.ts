@@ -182,6 +182,8 @@ export const TurnSchema = z.object({
   status: TurnStatusSchema,
   /** Provider event id to cut at when forking after this turn. Absent when the turn produced no assistant output. */
   forkPointEventId: z.string().optional(),
+  /** Provider session `forkPointEventId` belongs to. Absent on older turns: the conversation's session then. */
+  sessionId: z.string().optional(),
   usage: UsageSchema.optional(),
   /** Plain-language error shown to the user when the turn failed. */
   error: z.string().optional(),

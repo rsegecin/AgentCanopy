@@ -340,6 +340,12 @@
           "scope": "machine",
           "markdownDescription": "When branching from an earlier message, ask Claude Code to cut its own session at that message. This uses a command-line flag that is not in Claude Code's reference documentation. Turn it off to always rebuild the branch's context from the visible messages instead."
         },
+        "agentCanopy.plan.executeInNewSession": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Run an approved plan in a new Claude Code session that starts with only the plan and your decisions, not the conversation that produced it. This keeps each request of the execution much smaller. Turn it off to execute in the same session as the planning."
+        },
         "agentCanopy.unsavedFiles": {
           "type": "string",
           "enum": [

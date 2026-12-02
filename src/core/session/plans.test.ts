@@ -9,6 +9,7 @@ import type { TurnPolicy, TurnRequest } from '../contracts';
 import { AGENT_DELEGATE_PARAGRAPH } from '../conversations/compose';
 import type * as PlansModule from '../plans';
 import { BUSY_MESSAGE } from '../workspace/tracker/tracker';
+import { TEXT } from './text';
 import { createConversationStore } from '../conversations/store';
 import type { ConversationStore } from '../conversations/store';
 import {
@@ -987,6 +988,36 @@ describe('approving a plan', () => {
     expect(planOf(view).approvals[0]?.executionTurnId).toBe(executing?.id);
     expect((await planStoreOf(h).get(plan.id))?.approvals[0]?.executionTurnId).toBe(executing?.id);
     view.expectMirror();
+  });
+
+  it('runs the execution in a new session that holds only the plan, and says so', async () => {
+    const { h, view, plan } = await withPlan([textSpec('done')]);
+    const planning = h.requests[0]?.session;
+    approve(view, plan);
+    await until('the execution turn', () => view.active().turns.length === 2);
+    await finishedTurn(h, view);
+
+    const execution = h.requests[1]?.session;
+    expect(execution?.kind).toBe('new');
+    expect(execution && 'sessionId' in execution && execution.sessionId).not.toBe(
+      planning && 'sessionId' in planning && planning.sessionId,
+    );
+    expect(h.requests[1]?.prompt).not.toContain('<prior-conversation');
+    expect(noticesOf(assistants(view).at(-1))).toContain(TEXT.planNewSession);
+    // The planning turn keeps the session its branch point belongs to.
+    expect(view.active().turns[0]?.sessionId).toBe(
+      planning && 'sessionId' in planning ? planning.sessionId : undefined,
+    );
+  });
+
+  it('runs the execution in the planning session with the setting off', async () => {
+    const { h, view, plan } = await withPlan([textSpec('done')]);
+    h.env.settingsValue = { ...DEFAULT_SETTINGS, planNewSession: false };
+    approve(view, plan);
+    await until('the execution turn', () => view.active().turns.length === 2);
+    await finishedTurn(h, view);
+    expect(h.requests[1]?.session.kind).toBe('resume');
+    expect(noticesOf(assistants(view).at(-1))).not.toContain(TEXT.planNewSession);
   });
 
   describe('in a conversation with a delegate model choice', () => {

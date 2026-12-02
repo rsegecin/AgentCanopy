@@ -2800,6 +2800,7 @@ class Controller implements AppController {
           ...(turn.forkPointEventId !== undefined
             ? { forkPointEventId: turn.forkPointEventId }
             : {}),
+          ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}),
         })),
         running: false,
         release,

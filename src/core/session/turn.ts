@@ -133,7 +133,7 @@ export interface TurnServices {
     | {
         meta: ConversationMeta;
         /** The parent's turns, oldest first, with the provider event that ends each. */
-        turns: { id: TurnId; forkPointEventId?: string }[];
+        turns: { id: TurnId; forkPointEventId?: string; sessionId?: string }[];
         /** Whether a turn is running in the parent. Then nothing is held. */
         running: boolean;
         release: () => void;
@@ -498,12 +498,24 @@ export class TurnRun {
     if (meta.model !== this.input.model) patch.model = this.input.model;
     if (Object.keys(patch).length > 0) await this.patchMeta(patch);
 
-    if (meta.sessionId !== undefined && meta.fork?.exactness !== 'pending') {
+    if (this.executesPlanAlone() && meta.fork?.exactness !== 'pending') {
+      // The execution prompt carries the whole plan and the user's decisions: the planning
+      // conversation stays out, so every request of the execution is smaller.
+      const sessionId = newId();
+      await this.patchMeta({ sessionId });
+      if (meta.sessionId !== undefined) this.addNotice('info', TEXT.planNewSession);
+      this.session = { ref: { kind: 'new', sessionId }, prefix: '' };
+    } else if (meta.sessionId !== undefined && meta.fork?.exactness !== 'pending') {
       this.session = { ref: { kind: 'resume', sessionId: meta.sessionId }, prefix: '' };
     } else if (meta.fork?.exactness !== 'pending') {
       this.session = await this.freshSession();
     }
     // A branch that is still pending is planned just before the provider starts: see `planForkSession`.
+  }
+
+  /** An approved plan's execution turn that runs in a session of its own. */
+  private executesPlanAlone(): boolean {
+    return this.input.promptText !== undefined && this.input.settings.planNewSession;
   }
 
   /**
@@ -561,7 +573,8 @@ export class TurnRun {
         this.parentRelease = parent.release;
         return this.startForkAttempt({
           kind: 'fork',
-          fromSessionId,
+          // A plan's execution starts a new session: earlier turns are cut from the one they ran in.
+          fromSessionId: keptTurn.sessionId ?? fromSessionId,
           newSessionId: newId(),
           atProviderEventId: keptTurn.forkPointEventId,
         });
@@ -757,7 +770,12 @@ export class TurnRun {
           ...(final.error !== undefined ? { error: final.error } : {}),
           // Only a turn that ended normally ends on an event a fork can be cut at.
           ...(this.forkPointEventId !== undefined && final.status === 'completed'
-            ? { forkPointEventId: this.forkPointEventId }
+            ? {
+                forkPointEventId: this.forkPointEventId,
+                ...(this.runtime.data.meta.sessionId !== undefined
+                  ? { sessionId: this.runtime.data.meta.sessionId }
+                  : {}),
+              }
             : {}),
           ...(this.usage ? { usage: sanitizeUsage(this.usage) } : {}),
         };
