@@ -243,6 +243,37 @@ describe('push: system events', () => {
     ]);
   });
 
+  it('reads the trigger and the sizes of a compaction, and takes the new size as the context', () => {
+    const mapper = createClaudeEventMapper({ resuming: true });
+    const boundary = mapper.push(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'compact_boundary',
+        compact_metadata: { trigger: 'manual', pre_tokens: 20561, post_tokens: 3842 },
+      }),
+    );
+    expect(boundary).toEqual([
+      {
+        type: 'status',
+        state: 'compacting',
+        detail: 'compact_boundary',
+        compacted: { trigger: 'manual', preTokens: 20561, postTokens: 3842 },
+      },
+    ]);
+    const [result] = mapper.push(
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: {} }),
+    );
+    expect(result).toMatchObject({ type: 'result', usage: { contextTokens: 3842 } });
+    expect(push({ type: 'system', subtype: 'compact_boundary', compact_metadata: null })).toEqual([
+      {
+        type: 'status',
+        state: 'compacting',
+        detail: 'compact_boundary',
+        compacted: { trigger: 'unknown' },
+      },
+    ]);
+  });
+
   it('maps session state changes and ignores other states', () => {
     expect(push({ type: 'system', subtype: 'session_state_changed', state: 'idle' })).toEqual([
       { type: 'status', state: 'idle' },
@@ -853,5 +884,62 @@ describe('finish', () => {
     const m = createClaudeEventMapper({ resuming: false });
     expect(m.finish({ ...exitBase, exitCode: 1 })).toHaveLength(2);
     expect(m.finish({ ...exitBase, exitCode: 1 })).toEqual([]);
+  });
+});
+
+describe('call usage', () => {
+  it('reports each model request once, though the message repeats per content block', () => {
+    const calls = ofType(mapFixture('P1'), 'call-usage');
+    expect(calls).toHaveLength(2);
+    for (const call of calls) expect(call.parentToolCallId).toBeNull();
+  });
+
+  it('carries the four token counts and the subagent it belongs to', () => {
+    const mapper = createClaudeEventMapper({ resuming: false });
+    const line = (id: string, parent: string | null) =>
+      JSON.stringify({
+        type: 'assistant',
+        uuid: `u-${id}`,
+        parent_tool_use_id: parent,
+        message: {
+          id,
+          model: 'claude-haiku-5-5',
+          content: [{ type: 'text', text: 'x' }],
+          usage: {
+            input_tokens: 3,
+            output_tokens: 7,
+            cache_read_input_tokens: 1000,
+            cache_creation_input_tokens: 50,
+          },
+        },
+      });
+    const events = [line('m1', null), line('m2', 'toolu_1'), line('m2', 'toolu_1')].flatMap((l) =>
+      mapper.push(l),
+    );
+    expect(ofType(events, 'call-usage')).toEqual([
+      {
+        type: 'call-usage',
+        model: 'claude-haiku-5-5',
+        parentToolCallId: null,
+        inputTokens: 3,
+        outputTokens: 7,
+        cacheReadTokens: 1000,
+        cacheCreationTokens: 50,
+      },
+      expect.objectContaining({ parentToolCallId: 'toolu_1' }),
+    ]);
+  });
+
+  it('keeps the per-model totals of the result', () => {
+    const result = only(ofType(mapFixture('T1'), 'result'));
+    expect(result.byModel).toEqual({
+      'claude-haiku-5-5': {
+        inputTokens: 2,
+        outputTokens: 4,
+        cacheReadTokens: 10971,
+        cacheCreationTokens: 10173,
+        costUsd: 0.00214651,
+      },
+    });
   });
 });

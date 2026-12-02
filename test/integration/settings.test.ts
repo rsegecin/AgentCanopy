@@ -32,10 +32,17 @@ suite('settings', () => {
 
   test("Agent mode's Auto settings are read from their keys", async () => {
     await change('agent.auto.enabled', false);
-    await change('agent.auto.webTools', true);
+    await change('agent.auto.webTools', false);
     const settings = readSettings();
     assert.strictEqual(settings.agentAuto, false);
-    assert.strictEqual(settings.agentAutoWebTools, true);
+    assert.strictEqual(settings.agentAutoWebTools, false);
+  });
+
+  test('protected edits are read from their key, and an invalid value falls back to git-env', async () => {
+    await change('agent.protectedEdits', 'all');
+    assert.strictEqual(readSettings().protectedEdits, 'all');
+    await change('agent.protectedEdits', 'nonsense');
+    assert.strictEqual(readSettings().protectedEdits, 'git-env');
   });
 
   test('megabytes become bytes', async () => {

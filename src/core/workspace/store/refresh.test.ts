@@ -31,7 +31,7 @@ beforeEach(async () => {
   countingBlobs = {
     ...blobs,
     captureFile(path, maxBytes, options) {
-      captured.push(path.slice(root.length + 1));
+      captured.push(path.slice(root.length + 1).replaceAll('\\', '/'));
       return blobs.captureFile(path, maxBytes, options);
     },
   };

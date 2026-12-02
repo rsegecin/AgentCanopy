@@ -3,6 +3,7 @@ export {
   planContentHash,
   renderExecutionPrompt,
   renderPlanBlock,
+  planBlockDigest,
   renderPlanMarkdown,
   stageDependencyDiagram,
   unansweredCount,

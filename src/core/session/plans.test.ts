@@ -3,10 +3,13 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initEvent } from '../../../test/fake-cli';
+import { DEFAULT_SETTINGS } from '../../shared';
 import type { AssistantMessage, ConversationId, PlanDoc, Prompt } from '../../shared';
 import type { TurnPolicy, TurnRequest } from '../contracts';
+import { AGENT_DELEGATE_PARAGRAPH } from '../conversations/compose';
 import type * as PlansModule from '../plans';
 import { BUSY_MESSAGE } from '../workspace/tracker/tracker';
+import { TEXT } from './text';
 import { createConversationStore } from '../conversations/store';
 import type { ConversationStore } from '../conversations/store';
 import {
@@ -335,14 +338,71 @@ describe('the plan in the prompt', () => {
     view.send({ type: 'plan.setLocked', conversationId: view.active().meta.id, locked: true });
     await until('the lock', () => view.active().meta.planLocked);
     await nextTurn(h, view, 'why stage 2, again?');
+    // The session already holds this plan: only a pointer to it, with this turn's lock sentence.
     const locked = (await h.record(2)).stdin;
-    expect(locked).toContain(renderPlanBlock(plan, { locked: true }));
+    expect(locked).toContain(renderPlanBlock(plan, { locked: true, unchanged: true }));
+    expect(locked).not.toContain('<current-plan version="1">');
     expect(locked).toContain('The plan is locked for this turn');
 
     await nextTurn(h, view, 'just a question', 'ask');
     const ask = (await h.record(3)).stdin;
-    expect(ask).toContain(renderPlanBlock(plan, { locked: true }));
+    expect(ask).toContain(renderPlanBlock(plan, { locked: true, unchanged: true }));
     expect(ask).toContain('This is Ask mode.');
+    view.expectMirror();
+  });
+
+  it('is sent in full again when Claude Code lost the session that held it', async () => {
+    const lost: ScenarioSpec = {
+      record: true,
+      scenario: {
+        steps: [
+          {
+            emit: {
+              type: 'result',
+              subtype: 'error_during_execution',
+              is_error: true,
+              errors: ['No conversation found with session ID: gone'],
+              session_id: '$SESSION',
+            },
+          },
+          { exit: 1 },
+        ],
+      },
+    };
+    const { h, view, plan } = await withPlan([textSpec(), lost, textSpec()]);
+    await nextTurn(h, view, 'first');
+    await nextTurn(h, view, 'second');
+    expect((await h.record(2)).stdin).toContain(
+      renderPlanBlock(plan, { locked: false, unchanged: true }),
+    );
+    expect((await h.record(3)).stdin).toContain(renderPlanBlock(plan, { locked: false }));
+  });
+
+  it('is sent in full again after Claude Code compacted the session', async () => {
+    const compacting: ScenarioSpec = {
+      record: true,
+      scenario: {
+        steps: [
+          stateEvent('running'),
+          initEvent(),
+          { emit: { type: 'system', subtype: 'compact_boundary', session_id: '$SESSION' } },
+          ...streamedText(['ok']),
+          ...resultStep('ok'),
+        ],
+      },
+    };
+    const { h, view, plan } = await withPlan([textSpec(), compacting, textSpec(), textSpec()]);
+    const full = renderPlanBlock(plan, { locked: false });
+    await nextTurn(h, view, 'first');
+    expect((await h.record(1)).stdin).toContain(full);
+    // Claude Code compacted during this turn, which still got only the pointer.
+    await nextTurn(h, view, 'second');
+    expect((await h.record(2)).stdin).toContain(
+      renderPlanBlock(plan, { locked: false, unchanged: true }),
+    );
+    expect(view.active().meta.planSent).toBeUndefined();
+    await nextTurn(h, view, 'third');
+    expect((await h.record(3)).stdin).toContain(full);
     view.expectMirror();
   });
 });
@@ -931,16 +991,22 @@ describe('approving a plan', () => {
 
     // The question is asked before anything is recorded or started.
     expect(atConfirm).toEqual({ approvals: [], requests: 1 });
+    // Auto is offered and off, so approving also turns it on and the dialog says so (auto.test.ts
+    // covers that in full); the plan and the open questions come first.
     expect(h.ui.callsOf('confirm')).toEqual([
       [
         {
-          title: 'Approve and execute this plan?',
-          detail:
-            'Version 1 of "Add caching" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.' +
-            '\n\n2 question(s) or decision(s) in this plan have no answer yet.',
-          confirmLabel: 'Approve and Execute',
+          title: 'Approve and execute this plan with Auto?',
+          detail: expect.stringMatching(/^Version 1 of "Add caching"/) as string,
+          confirmLabel: 'Approve and Execute with Auto',
         },
       ],
+    ]);
+    const detail = (h.ui.callsOf('confirm')[0]?.[0] as { detail: string }).detail;
+    expect(detail.split('\n\n').slice(0, 3)).toEqual([
+      'Version 1 of "Add caching" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.',
+      '2 question(s) or decision(s) in this plan have no answer yet.',
+      'Approving also turns on Auto for this conversation.',
     ]);
 
     // The approval was on disk when the provider was asked to start.
@@ -979,6 +1045,105 @@ describe('approving a plan', () => {
     expect(planOf(view).approvals[0]?.executionTurnId).toBe(executing?.id);
     expect((await planStoreOf(h).get(plan.id))?.approvals[0]?.executionTurnId).toBe(executing?.id);
     view.expectMirror();
+  });
+
+  it('runs the execution in a new session that holds only the plan, and says so', async () => {
+    const { h, view, plan } = await withPlan([textSpec('done')]);
+    const planning = h.requests[0]?.session;
+    approve(view, plan);
+    await until('the execution turn', () => view.active().turns.length === 2);
+    await finishedTurn(h, view);
+
+    const execution = h.requests[1]?.session;
+    expect(execution?.kind).toBe('new');
+    expect(execution && 'sessionId' in execution && execution.sessionId).not.toBe(
+      planning && 'sessionId' in planning && planning.sessionId,
+    );
+    expect(h.requests[1]?.prompt).not.toContain('<prior-conversation');
+    expect(noticesOf(assistants(view).at(-1))).toContain(TEXT.planNewSession);
+    // The planning turn keeps the session its branch point belongs to.
+    expect(view.active().turns[0]?.sessionId).toBe(
+      planning && 'sessionId' in planning ? planning.sessionId : undefined,
+    );
+  });
+
+  it('runs the execution in the planning session with the setting off', async () => {
+    const { h, view, plan } = await withPlan([textSpec('done')]);
+    h.env.settingsValue = { ...DEFAULT_SETTINGS, planNewSession: false };
+    approve(view, plan);
+    await until('the execution turn', () => view.active().turns.length === 2);
+    await finishedTurn(h, view);
+    expect(h.requests[1]?.session.kind).toBe('resume');
+    expect(noticesOf(assistants(view).at(-1))).not.toContain(TEXT.planNewSession);
+  });
+
+  describe('in a conversation with a delegate model choice', () => {
+    const DELEGATE_DETAIL =
+      'This conversation uses an "orchestrate and delegate" model: the model plans, decides and reviews, ' +
+      'and hands routine tasks to subagents on faster models (Haiku and Sonnet). ' +
+      "What a subagent does is approved, tracked and reviewed like the model's own work.";
+
+    async function delegatePlan(
+      model: string,
+    ): Promise<{ h: Harness; view: TestView; plan: PlanDoc }> {
+      const h = await planHarness([submitScenario(PLAN), textSpec('done')]);
+      const view = h.attach();
+      await sendAndFinish(h, view, 'plan it', { mode: 'plan', model });
+      expect(view.active().meta.model).toBe(model);
+      return { h, view, plan: planOf(view) };
+    }
+
+    function detailOf(h: Harness): string {
+      return (h.ui.callsOf('confirm')[0]?.[0] as { detail: string }).detail;
+    }
+
+    it('says so in the dialog, before the Auto paragraphs, and runs the execution turn on the base model', async () => {
+      const { h, view, plan } = await delegatePlan('fable+delegate');
+      approve(view, plan);
+      await until('the execution turn', () => view.active().turns.length === 2);
+      await finishedTurn(h, view);
+
+      expect(detailOf(h).split('\n\n').slice(0, 4)).toEqual([
+        'Version 1 of "Add caching" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.',
+        '2 question(s) or decision(s) in this plan have no answer yet.',
+        DELEGATE_DETAIL,
+        'Approving also turns on Auto for this conversation.',
+      ]);
+      expect(h.requests[1]?.mode).toBe('agent');
+      expect(h.requests[1]?.model).toBe('fable');
+      const { argv, stdin } = await h.record(1);
+      expect(argv[argv.indexOf('--model') + 1]).toBe('fable');
+      expect(stdin).toContain(AGENT_DELEGATE_PARAGRAPH);
+      expect(view.active().turns[1]?.model).toBe('fable+delegate');
+      expect(view.active().meta.model).toBe('fable+delegate');
+    });
+
+    it('follows the unanswered paragraph directly when Auto is not offered', async () => {
+      const { h, view, plan } = await delegatePlan('default+delegate');
+      h.env.settingsValue = { ...DEFAULT_SETTINGS, agentAuto: false };
+      approve(view, plan);
+      await until('the execution turn', () => view.active().turns.length === 2);
+      await finishedTurn(h, view);
+
+      expect(detailOf(h).split('\n\n')).toEqual([
+        'Version 1 of "Add caching" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.',
+        '2 question(s) or decision(s) in this plan have no answer yet.',
+        DELEGATE_DETAIL,
+      ]);
+      expect(h.requests[1]?.model).toBe('default');
+      expect((await h.record(1)).stdin).toContain(AGENT_DELEGATE_PARAGRAPH);
+    });
+
+    it('is not in the dialog or the turn for a plain model', async () => {
+      const { h, view, plan } = await delegatePlan('fable');
+      approve(view, plan);
+      await until('the execution turn', () => view.active().turns.length === 2);
+      await finishedTurn(h, view);
+
+      expect(detailOf(h)).not.toContain('orchestrate and delegate');
+      expect(h.requests[1]?.model).toBe('fable');
+      expect((await h.record(1)).stdin).not.toContain(AGENT_DELEGATE_PARAGRAPH);
+    });
   });
 
   it('sends no images and takes none from the draft', async () => {
@@ -1033,9 +1198,11 @@ describe('approving a plan', () => {
     await until('the execution turn', () => view.active().turns.length === 2);
     await finishedTurn(h, view);
     const detail = (h.ui.callsOf('confirm')[0]?.[0] as { detail: string }).detail;
-    expect(detail).toBe(
+    expect(detail.split('\n\n').slice(0, 2)).toEqual([
       'Version 1 of "Rename things" will be implemented in Agent mode. Changes are checkpointed and you review them afterwards.',
-    );
+      'Approving also turns on Auto for this conversation.',
+    ]);
+    expect(detail).not.toContain('no answer yet');
     view.expectMirror();
   });
 

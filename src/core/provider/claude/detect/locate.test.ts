@@ -31,11 +31,12 @@ async function touch(path: string): Promise<string> {
 }
 
 describe('locateClaude with relative PATH entries', () => {
-  it('never picks an executable through a relative entry, even one that resolves to a real file', async () => {
+  it('never picks an executable through a relative entry, even one that resolves to a real file', async (ctx) => {
     await touch(join(binDir, exeName));
     // Relative to the current directory, this entry names the real binDir.
     const relativeToCwd = relative(process.cwd(), binDir);
-    expect(isAbsolute(relativeToCwd)).toBe(false);
+    // On another drive (Windows CI: the checkout on D:, the temp folder on C:) no relative path reaches it.
+    if (isAbsolute(relativeToCwd)) ctx.skip();
     const path = ['.', 'node_modules/.bin', '', '  ', relativeToCwd, './bin'].join(delimiter);
     const result = await locateClaude({
       claudePath: '',

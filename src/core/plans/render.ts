@@ -209,14 +209,38 @@ function decisionsBlock(
 }
 
 /** The plan as it goes into the prompt's context block. Empty when the plan has no version. */
-export function renderPlanBlock(plan: PlanDoc, options: { locked: boolean }): string {
+/** The plan and decisions part of the block, without the sentence that depends on the mode. */
+function planBlockBody(plan: PlanDoc): string[] {
   const latest = plan.versions[plan.versions.length - 1];
-  if (!latest) return '';
+  if (!latest) return [];
   const tags = ['current-plan', 'user-decisions'];
   const markdown = escapeClosingTags(renderPlanMarkdown(latest.content), tags);
   const parts = [`<current-plan version="${latest.version}">\n${markdown}</current-plan>`];
   const decisions = decisionsBlock(plan, latest.version, tags);
   if (decisions !== undefined) parts.push(decisions);
+  return parts;
+}
+
+/** Changes exactly when the plan or the decisions the block carries change. */
+export function planBlockDigest(plan: PlanDoc): string {
+  return sha256Hex(planBlockBody(plan).join('\n\n'));
+}
+
+/**
+ * The plan for the prompt of a turn. `unchanged`: the session already holds this exact plan and
+ * these decisions, so only a pointer to them is sent instead of the whole plan again.
+ */
+export function renderPlanBlock(
+  plan: PlanDoc,
+  options: { locked: boolean; unchanged?: boolean },
+): string {
+  const latest = plan.versions[plan.versions.length - 1];
+  if (!latest) return '';
+  const parts = options.unchanged
+    ? [
+        `<current-plan version="${latest.version}" unchanged="true">The plan and the user's decisions are unchanged since they were last sent in this conversation; use that copy.</current-plan>`,
+      ]
+    : planBlockBody(plan);
   parts.push(
     options.locked
       ? 'The plan is locked: do not call submit_plan in this turn.'

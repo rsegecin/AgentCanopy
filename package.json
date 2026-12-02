@@ -1,10 +1,18 @@
 {
   "name": "agentcanopy",
   "displayName": "AgentCanopy",
-  "version": "0.1.3",
+  "version": "0.1.11",
   "description": "AI coding agents in standard VS Code: Ask, Plan and Agent modes with reviewable changes",
   "license": "MIT",
-  "publisher": "agentcanopy-local",
+  "publisher": "canopy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rsegecin/AgentCanopy.git"
+  },
+  "homepage": "https://github.com/rsegecin/AgentCanopy#readme",
+  "bugs": {
+    "url": "https://github.com/rsegecin/AgentCanopy/issues"
+  },
   "engines": {
     "vscode": "^1.106.0"
   },
@@ -255,9 +263,9 @@
         },
         "agentCanopy.defaultModel": {
           "type": "string",
-          "default": "default",
+          "default": "fable+delegate",
           "scope": "machine",
-          "markdownDescription": "Model a new conversation starts with: an alias such as `sonnet`, a full model id, or `default` to let Claude Code decide."
+          "markdownDescription": "Model a new conversation starts with: an alias such as `sonnet`, a full model id, or `default` to let Claude Code decide. Add `+delegate` to have that model orchestrate Agent turns and hand routine work to subagents on faster models. The default, `fable+delegate`, has Fable orchestrate; in Ask and Plan mode it runs as plain Fable."
         },
         "agentCanopy.customModels": {
           "type": "array",
@@ -266,7 +274,7 @@
           },
           "default": [],
           "scope": "machine",
-          "description": "Additional model ids to offer in the model selector."
+          "markdownDescription": "Additional model ids to offer in the model selector. An entry that ends in `+delegate`, such as `sonnet+delegate`, adds an \"orchestrate and delegate\" option for that model: in Agent mode it plans, decides and reviews, and hands routine work to subagents on faster models."
         },
         "agentCanopy.ask.webTools": {
           "type": "boolean",
@@ -294,6 +302,22 @@
           "scope": "machine",
           "description": "How Agent mode treats file edits inside the workspace."
         },
+        "agentCanopy.agent.protectedEdits": {
+          "type": "string",
+          "enum": [
+            "all",
+            "git-env",
+            "none"
+          ],
+          "enumDescriptions": [
+            "Ask before every edit to a protected file: .git, .vscode, .claude, .husky, .devcontainer, .github/workflows, .env, .env.*, .npmrc, .netrc, .mcp.json and .gitattributes.",
+            "Ask only for files that review and checkpoints cannot show or undo: anything in .git, and .env files.",
+            "Never ask because a file inside the workspace is protected."
+          ],
+          "default": "git-env",
+          "scope": "machine",
+          "description": "Which edits inside the workspace folder ask even when edits are applied without asking and with Auto on. Folders outside the workspace always use the full list."
+        },
         "agentCanopy.agent.alwaysAskCommands": {
           "type": "boolean",
           "default": false,
@@ -314,15 +338,28 @@
         },
         "agentCanopy.agent.auto.webTools": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "scope": "machine",
-          "description": "Let Auto also approve web fetch and web search. Off by default: a fetched page can carry instructions for the agent, and a request can send file contents out."
+          "description": "Let Auto also approve web fetch and web search. On by default. Turn it off to have them ask even with Auto on: a fetched page can carry instructions for the agent, and a request can send file contents out."
         },
         "agentCanopy.forks.exactEarlierMessages": {
           "type": "boolean",
           "default": true,
           "scope": "machine",
           "markdownDescription": "When branching from an earlier message, ask Claude Code to cut its own session at that message. This uses a command-line flag that is not in Claude Code's reference documentation. Turn it off to always rebuild the branch's context from the visible messages instead."
+        },
+        "agentCanopy.plan.executeInNewSession": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Run an approved plan in a new Claude Code session that starts with only the plan and your decisions, not the conversation that produced it. This keeps each request of the execution much smaller. Turn it off to execute in the same session as the planning."
+        },
+        "agentCanopy.context.autoCompactTokens": {
+          "type": "integer",
+          "default": 200000,
+          "minimum": 0,
+          "scope": "machine",
+          "markdownDescription": "The context size, in tokens, at which Claude Code summarizes the conversation on its own (its `autoCompactWindow` setting; it compacts a little before this size). Every request re-reads the whole context, so a smaller value keeps long conversations cheaper; a larger one keeps more detail. At least `100000`; `0` leaves it to Claude Code, which for models with a 1M window waits until about 400K. Needs Claude Code 2.1.288 or later."
         },
         "agentCanopy.unsavedFiles": {
           "type": "string",

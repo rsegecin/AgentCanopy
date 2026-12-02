@@ -1,7 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, KeyboardEvent } from 'react';
-import { ImageMediaTypeSchema, MAX_IMAGE_BYTES, MODES } from '../../../shared';
-import type { Mode, ProviderStatus } from '../../../shared';
+import {
+  ImageMediaTypeSchema,
+  MAX_IMAGE_BYTES,
+  MODES,
+  delegateLabel,
+  parseModelChoice,
+  protectedEditsPhrase,
+  stillAsksList,
+} from '../../../shared';
+import type { Mode, ModelInfo, ProviderStatus } from '../../../shared';
 import { Icon, IconButton } from '../../app/components';
 import { useApp, usePost } from '../../app/context';
 import { useFocusRecovery } from '../../app/focus';
@@ -22,8 +30,16 @@ const MODE_INFO: Record<Mode, { label: string; description: string }> = {
 
 const MAX_DRAFT = 200_000;
 
+/** The entry shown for a current model the list does not have: a delegate choice reads as one. */
+function unlistedModelOption(model: string, models: ModelInfo[]): ModelInfo {
+  const choice = parseModelChoice(model);
+  if (!choice.delegate) return { id: model, label: model, custom: true };
+  const base = models.find((m) => m.id === choice.model)?.label ?? choice.model;
+  return { id: model, label: delegateLabel(base), custom: true };
+}
+
 const CONFIG_BLOCK_HINT =
-  'Keep or revert the configuration changes in the changes card below the chat before sending in Agent mode.';
+  'Keep or revert the configuration changes below the chat before sending in Agent mode.';
 const QUEUED_HINT = 'A message is already queued. Edit or remove it first.';
 const ASIDE_RUNNING_HINT = 'A side question is already running. Wait for it or stop it.';
 const ASIDE_OF_ASIDE_HINT = 'Wait for the answer or stop it.';
@@ -79,6 +95,19 @@ function findBlocker(
   return null;
 }
 
+const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+/** From here every request re-reads enough that compacting or a new conversation is worth it. */
+const HEAVY_CONTEXT_TOKENS = 150_000;
+const COMPACT_TITLE =
+  'Context: what Claude re-reads on every request. Click to compact it into a summary (as /compact). ' +
+  'Type /clear to start a new conversation.';
+
+/** 3842 → "4K", 1000000 → "1M". */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
+  return `${Math.max(1, Math.round(tokens / 1000))}K`;
+}
+
 export function Composer() {
   const { ui, store } = useApp();
   const post = usePost();
@@ -97,10 +126,15 @@ export function Composer() {
         s.active.asides.some((a) => a.prompts.some((p) => p.state === 'pending'))),
   );
   const turns = useViewState((s) => s.active?.turns);
+  // The latest turn that reported its context size; a compact turn reports the size after it.
+  const context = useViewState(
+    (s) => s.active?.turns.findLast((t) => t.usage?.contextTokens !== undefined)?.usage,
+  );
   const configPending = useViewState((s) => s.review.configChanges.length > 0);
   const hasQueued = useViewState((s) => s.active?.queued != null);
   const autoOffered = useViewState((s) => s.agentAuto.offered);
   const autoCommands = useViewState((s) => s.agentAuto.commands);
+  const protectedEdits = useViewState((s) => s.policySettings.protectedEdits);
   const draftAuto = useViewState((s) => s.draftAgentAuto);
   const asideRunning = useViewState(
     (s) =>
@@ -132,7 +166,8 @@ export function Composer() {
   const model = meta?.model ?? newModel ?? defaults.model;
   const modelOptions = models.some((m) => m.id === model)
     ? models
-    : [...models, { id: model, label: model, custom: true }];
+    : [...models, unlistedModelOption(model, models)];
+  const selectedModel = modelOptions.find((m) => m.id === model);
 
   // Only sending in Agent mode waits for the decision: typing, attaching and switching mode do not.
   const configBlocked = configPending && mode === 'agent';
@@ -302,8 +337,16 @@ export function Composer() {
   const modeDescription = (value: Mode): string =>
     value === 'agent' && autoOn
       ? autoCommands
-        ? 'Can edit files and run commands. Protected files and anything outside the folder still ask.'
-        : 'Can edit files. Commands, protected files and anything outside the folder still ask.'
+        ? `Can edit files and run commands. ${capitalize(
+            stillAsksList([protectedEditsPhrase(protectedEdits), 'anything outside the folder']),
+          )} still ${protectedEdits === 'none' ? 'asks' : 'ask'}.`
+        : `Can edit files. ${capitalize(
+            stillAsksList([
+              'commands',
+              protectedEditsPhrase(protectedEdits),
+              'anything outside the folder',
+            ]),
+          )} still ask.`
       : MODE_INFO[value].description;
 
   const textareaDescription =
@@ -549,6 +592,7 @@ export function Composer() {
             <span className="visually-hidden">Model</span>
             <select
               value={model}
+              title={selectedModel?.resolved}
               onChange={(event) => {
                 changeModel(event.target.value);
               }}
@@ -599,6 +643,35 @@ export function Composer() {
               }}
             />
           </div>
+
+          {context?.contextTokens !== undefined && meta?.sessionId !== undefined && (
+            <button
+              type="button"
+              className={`composer-meter${context.contextTokens >= HEAVY_CONTEXT_TOKENS ? ' composer-meter--heavy' : ''}`}
+              disabled={running || blocker !== null}
+              title={COMPACT_TITLE}
+              aria-label={`Context: about ${formatTokens(context.contextTokens)} tokens${
+                context.contextWindow !== undefined
+                  ? ` of ${formatTokens(context.contextWindow)}`
+                  : ''
+              }. Compact the conversation`}
+              onClick={() => {
+                post({
+                  type: 'turn.send',
+                  conversationId: meta.id,
+                  text: '/compact',
+                  mode,
+                  model: model === '' ? 'default' : model,
+                });
+              }}
+            >
+              <Icon name="fold" />
+              <span>
+                {formatTokens(context.contextTokens)}
+                {context.contextWindow !== undefined && ` / ${formatTokens(context.contextWindow)}`}
+              </span>
+            </button>
+          )}
 
           <div className="composer-actions">
             {running && conversationId !== undefined && (

@@ -41,7 +41,7 @@ Close the folder in the other window (or that window), then try again. If the ot
 ## Other reasons an Agent turn does not start
 
 - "Another agent turn is running in this folder. Stop it or wait for it to finish."
-- "The last turn changed tool or editor configuration. Keep or revert those changes in the changes card below the chat before starting another Agent turn." A turn in Agent mode changed Claude Code or editor configuration, such as a file under `.claude/agents`, and the changes await your decision. In Agent mode the message box already disables Send and says where to decide, and **Approve and Execute** on a plan is disabled with the same hint. Look under the chat for the **Changes** card, whose **Configuration changes** section lists each file. Open its diff from its path, then **Keep** or **Revert** each one. See [Reviewing changes](reviewing-changes.md#configuration-changes). Ask and Plan are not blocked.
+- "The last turn changed tool or editor configuration. Keep or revert those changes below the chat before starting another Agent turn." A turn in Agent mode changed Claude Code or editor configuration, such as a file under `.claude/agents`, and the changes await your decision. In Agent mode the message box already disables Send and says where to decide, and **Approve and Execute** on a plan is disabled with the same hint. Look at the strip below the chat, headed **Changes**, whose **Configuration changes** section lists each file. Open its diff from its path, then **Keep** or **Revert** each one. See [Reviewing changes](reviewing-changes.md#configuration-changes). Ask and Plan are not blocked.
 
 ## A message is queued, or a side question will not start
 
@@ -54,7 +54,7 @@ Close the folder in the other window (or that window), then try again. If the ot
 
 ## An interrupted turn and "Recover now"
 
-If VS Code closes or crashes during an Agent turn, AgentCanopy notices at the next start. The turn is marked interrupted, and the files that changed are listed in the Changes card as "Changed around an interrupted turn", because AgentCanopy cannot tell which of them the agent made. A note says: "AgentCanopy was closed while this turn was running, so it cannot tell which of these changes the agent made."
+If VS Code closes or crashes during an Agent turn, AgentCanopy notices at the next start. The turn is marked interrupted and has no Changed files card, so the files that changed are listed in the strip below the chat, as "Changed around an interrupted turn", because AgentCanopy cannot tell which of them the agent made. A note says: "AgentCanopy was closed while this turn was running, so it cannot tell which of these changes the agent made."
 
 Claude Code may still be running. AgentCanopy tries to stop the old process. When it cannot be sure the process has ended, a banner says "Claude Code from an interrupted turn may still be running (process N). Stop it, then choose Recover now." (or "is still running ... Stop it, then reload the window."). Stop the process yourself, then click **Recover now** on the banner and confirm "Recover the interrupted turn now?" Do this only after Claude Code has stopped; otherwise its later changes are not tracked. On Windows a process cannot be matched by its start time, so AgentCanopy cannot be sure it is the old one and shows this banner whenever a process with the recorded id is still alive.
 
@@ -68,10 +68,15 @@ Messages that start "Claude Code offered tools that are not allowed in a read-on
 | :- | :- |
 | Claude Code's usage limit was reached. Try again later. | Your plan's limit |
 | Claude Code is overloaded right now. Try again in a moment. | Provider side |
-| Claude Code does not know the model "X". | Pick another model or fix `agentCanopy.defaultModel` or `agentCanopy.customModels` |
+| Claude Code does not know the model "X". | Pick another model or fix `agentCanopy.defaultModel` or `agentCanopy.customModels`. New conversations start on Fable (`fable+delegate`); if your account has no Fable, set `agentCanopy.defaultModel` to another model, or to `default` to let Claude Code decide |
 | Claude Code reports a billing problem with your account. | Check your plan or credits |
 | Claude Code could not be started. | Check that it is installed and signed in |
 | Claude Code no longer has this session. | The conversation continues with its visible messages as context |
+| model name contains characters that are not allowed | The conversation stored an "orchestrate and delegate" choice (a model name ending in `+delegate`) and this build is older than 0.1.7, which does not know that form. Pick another model, or use a newer build |
+
+## The model selector shows an old version
+
+The label of an alias comes from a table built into the extension until a turn that used that alias has completed on this machine. After that AgentCanopy shows the version that Claude Code reported. Run a turn with that model: a turn that fails or is stopped does not count. Hover over the selector to see the full id of the selected entry, when it is known. See [Model versions](agent-mode.md#model-versions).
 
 ## The project settings dialog
 
@@ -83,7 +88,21 @@ Messages that start "Claude Code offered tools that are not allowed in a read-on
 
 ## A command asks even though it is harmless
 
-In Agent mode a terminal command asks, including `ls`, unless you chose **Always allow** for that exact command or [Auto](agent-mode.md#auto) is on for the conversation. This is deliberate. Reads inside the workspace do not ask, and reads outside it do, unless you allowed them for the folder (see [Permissions](agent-mode.md#permissions)). Choose **Always allow** for commands you run often; it is offered for plain literal commands that do not start with an environment variable, and for PowerShell for plain commands made of letters, digits, spaces and `_ . / \ : -`. For everything at once, see Auto.
+In Agent mode a terminal command asks unless it is read-only, you chose **Always allow** for that exact command, or [Auto](agent-mode.md#auto) is on for the conversation. Only a fixed list of commands and options counts as read-only, and anything AgentCanopy does not fully understand asks. This is deliberate. A harmless command asks for one of these reasons:
+
+- It is not on the list, or uses an option that is not: `npm test`, `git fetch`, `sed -i`, `tail -f`, an abbreviated long option such as `--co`. A command is not read-only because it looks harmless; see [Read-only commands](agent-mode.md#read-only-commands) for the list.
+- It contains a variable, a substitution (`$(...)` or backticks), a `~` path, a glob (other than the patterns of grep `--include` and rg `--glob`), a redirection other than `2>&1`, `>&2` and `/dev/null`, a single `&`, or a line break.
+- It names a file outside the workspace folder, or a link inside the folder leads outside it. On Windows, MSYS paths such as `/c/...` ask.
+- It is a git command and the folder has no `.git` directory of its own at its root. A parent folder's repository, a linked worktree and a submodule (where `.git` is a file) all ask.
+- It is a PowerShell command. PowerShell commands ask unless saved or Auto is on.
+- It comes from a subagent, or Claude Code did not report the workspace folder as the working directory. AgentCanopy reads that from the hook it installs in Agent mode, so with `disableAllHooks` in your Claude Code user settings every command asks. A turn with an [orchestrate and delegate](agent-mode.md#orchestrate-and-delegate) model therefore asks more often without Auto, because the read-only commands of a subagent ask; with Auto on they do not.
+- `agentCanopy.agent.alwaysAskCommands` is on. It turns read-only commands off.
+- You chose **Use Project Settings** and the project's settings hold environment variables, hooks or helper commands.
+- The workspace folder is your home folder or above it, or inside a credential location, or a `PATH` entry is relative or lies inside the folder.
+
+The AgentCanopy log records the reason a command was not judged read-only, at debug level and without the command text.
+
+Reads inside the workspace do not ask, and reads outside it do, unless you allowed them for the folder (see [Permissions](agent-mode.md#permissions)). Choose **Always allow** for commands you run often; it is offered for plain literal commands that do not start with an environment variable, and for PowerShell for plain commands made of letters, digits, spaces and `_ . / \ : -`. For everything at once, see Auto.
 
 ## Why did a command still ask with Auto on?
 
@@ -94,8 +113,9 @@ Auto is on when the Auto switch is pressed and the setting `agentCanopy.agent.au
 - Auto was turned off, by you or because the setting `agentCanopy.agent.auto.enabled` was turned off. Turning it off takes effect at once, also in a running turn: the next request asks. Turning the setting off also clears Auto in every conversation on this machine, also in workspaces that are closed at the time, so turning the setting on again does not turn Auto back on. This is only noticed while AgentCanopy is running in some window; see [Limitations](../limitations.md).
 - A setting that narrows Auto was changed during the turn. Turning `agentCanopy.agent.alwaysAskCommands` on, `agentCanopy.agent.auto.webTools` off or `agentCanopy.agent.auto.enabled` off takes effect at once, also in a running turn, and stays in effect for the rest of that turn even if you change it back: the next call asks. A setting that widens what runs, such as turning `alwaysAskCommands` off or `webTools` on, applies from the next turn.
 - The turn started before Auto was on. Whether a turn runs with Auto is decided when it is sent, and turning Auto on cannot change a turn that is already running.
+- The turn is the execution of a plan, and Auto was not turned on by the approval because something changed while its dialog was open, or Auto could not be saved. A warning said so; see [Auto messages](#auto-messages).
 - The call is a side question. A side question is a branch and starts without Auto, and it is read-only anyway.
-- It is not a command. Protected files, edits outside the folder, other tools and MCP tools ask with Auto on. So do reads outside the folder, unless the folder's reads switch is on or a saved folder covers them, and so do web fetch and web search, unless `agentCanopy.agent.auto.webTools` is on or a switch or saved site of the folder covers them.
+- It is not a command. Protected files inside the folder (`.git` and `.env` files, or all of them with `agentCanopy.agent.protectedEdits` on `all`), edits outside the folder (unless a folder you saved for edits covers them, and then not protected files or credential locations), other tools and MCP tools ask with Auto on. So do reads outside the folder, unless the folder's reads switch is on or a saved folder covers them, and so do web fetch and web search while `agentCanopy.agent.auto.webTools` is off (it is on by default), unless a switch or saved site of the folder covers them.
 
 ## Auto messages
 
@@ -108,8 +128,8 @@ These appear as warnings in the chat view.
 | The dialog to turn on Auto is already open. | Answer the dialog that is open first |
 | Open the conversation to turn Auto on. | Auto can only be turned on for the conversation the view shows. Open the conversation, then use the Auto switch |
 | Auto can be turned on for a new conversation only before its first message. | The conversation was created or is being created, so the switch no longer belongs to a draft. Turn Auto on in the conversation that is open |
-| Auto was not turned on: the conversation changed while the dialog was open. | A turn started, the conversation or its folder changed, or one of the settings the dialog names (`alwaysAskCommands`, `agentCanopy.agent.auto.webTools`, `agentCanopy.agent.sandbox`) changed while you read it. Nothing was turned on. Turn Auto on again and read the new dialog |
-| Auto could not be turned on. The AgentCanopy log has the details. | The conversation could not be written to storage. Auto is off. Check the log and try again |
+| Auto was not turned on: the conversation changed while the dialog was open. | A turn started, the conversation or its folder changed, `agentCanopy.agent.auto.enabled` was turned off, or one of the settings the dialog names (`alwaysAskCommands`, `agentCanopy.agent.auto.webTools`, `agentCanopy.agent.sandbox`) changed while you read it. Nothing was turned on. Turn Auto on again and read the new dialog. If the dialog was the plan approval, the approval stays recorded and the execution turn runs without Auto, so its commands ask; turn Auto on with the switch and send a message if you want it |
+| Auto could not be turned on. The AgentCanopy log has the details. | The conversation could not be written to storage. Auto is off. Check the log and try again. After a plan approval, the approval stays recorded and the execution turn runs without Auto |
 | Auto is off for now, but that could not be saved: after a reload it may be on again. Turn it off again later. | You turned Auto off and storage failed. It is off in this window until it reloads, and the next save of the conversation retries it. Check the Auto switch after a reload and the log for the reason |
 | Auto is off in this window, but that could not be saved for other workspaces on this machine. AgentCanopy will try again. | You turned `agentCanopy.agent.auto.enabled` off and the machine-wide reset could not be written. Do nothing in this window. If the warning persists, check that VS Code's global storage folder is writable, and turn Auto off by hand in the conversations of other workspaces |
 
@@ -127,21 +147,27 @@ These appear as warnings in the chat view. They come from the Permissions tab an
 
 | Message | What to do |
 | :- | :- |
-| A permissions dialog is already open. | Answer the dialog that is open first. Turning a switch on and **Allow a folder...** each open one, and only one can be open at a time |
+| A permissions dialog is already open. | Answer the dialog that is open first. Turning a switch on, **Allow reads in a folder...** and **Allow edits in a folder...** each open one, and only one can be open at a time |
 | The folder or the trust of the workspace changed while the dialog was open, so nothing was changed. | The view moved to a conversation of another folder, or the workspace stopped being trusted, while you read the dialog. Nothing was turned on or saved. Do it again from the folder you mean |
 | The permission could not be removed. | The entry is still saved and still allows its calls. Try **Remove** again, and check the log for the reason |
 | The switch could not be changed. | The switch kept its old state, also when you meant to turn it off. Check what it shows, try again, and check the log for the reason |
 | That folder could not be read. | The folder you picked does not exist, is not a folder or could not be opened. Pick another |
 | That folder is inside the workspace folder, where reads never ask. | There is nothing to allow: reads inside the workspace folder never ask |
-| That folder is a credential location, AgentCanopy's own storage or on a network share. Reads there always ask. | These are never saved. Read the file once with **Allow once** when the agent asks |
+| That folder is a credential location, AgentCanopy's own storage or on a network share. Reads there always ask. | These are never saved. Read the file once with **Allow once** when the agent asks. Claude Code's memory for this folder is the exception: it needs no permission. On Windows a credential location is `AppData` except its temp folder, `AppData\Local\Temp`, which can be saved. A temp folder that the `TEMP` variable places elsewhere under `AppData` is still refused: the path is the fixed one under your home folder |
 | That folder is too broad to allow: a drive or filesystem root, your home folder, or a folder that holds it or a credential location. | Pick the folder that holds the files you mean, not one above it |
 | That folder is already inside a saved folder. | It already counts. The saved folder is listed under Saved permissions |
+| That folder is inside the workspace folder, where edits are reviewed and need no saved folder. | Only **Allow edits in a folder...** gives this message. There is nothing to allow: edits inside the workspace folder do not ask |
+| That folder is a credential location, AgentCanopy's own storage or on a network share. Edits there always ask. | Only **Allow edits in a folder...** gives this message. These are never saved for edits. Allow the edit once with **Allow once** when the agent asks. On Windows this does not cover the temp folder, `AppData\Local\Temp`, which can be saved; a temp folder set elsewhere under `AppData` through `TEMP` is still refused |
+| That folder is in a protected location (such as .git, .vscode or .claude). Edits there always ask. | Protected locations are never saved for edits. Allow the edit once when the agent asks |
+| That folder is already inside a folder saved for edits. | Only **Allow edits in a folder...** gives this message. It already counts. The saved folder is listed under Saved permissions |
 
-Turning a switch on or choosing **Allow a folder...** also does nothing in an untrusted workspace or in a window with no folder: the tab disables its controls and says why.
+The messages about a folder that cannot be read or is too broad are the same for both buttons.
+
+Turning a switch on, choosing **Allow reads in a folder...** or choosing **Allow edits in a folder...** also does nothing in an untrusted workspace or in a window with no folder: the tab disables its controls and says why.
 
 ## A read or a web call asks although I allowed it
 
-- The target is a credential location, AgentCanopy's own storage, on Windows a network path, a search that starts at your home folder or above it, or on Windows the temp folder. These always ask, whatever is on or saved. See [limitations](../limitations.md#saved-permissions-and-switches).
+- The target is a credential location (on Windows, `AppData` except its temp folder), AgentCanopy's own storage, on Windows a network path, or a search that starts at your home folder or above it. These always ask, whatever is on or saved. See [limitations](../limitations.md#saved-permissions-and-switches). The one exception is Claude Code's memory for this folder (`projects/<slug>/memory` under `~/.claude`, or under `CLAUDE_CONFIG_DIR` when that is an absolute path), which is read without asking. A memory read still asks when the memory folder or a file in it is a link that leads elsewhere, when the call is an edit, when it is another project's memory, or when the folder path gives a slug of more than 200 characters.
 - The path is written in a form AgentCanopy cannot judge (whitespace at either end, or on Windows a path rooted without a drive, a drive letter without a separator, or a segment that ends in a dot or a space), or a pattern has `..` after a wildcard or an alternative in braces that starts at a root.
 - The permission belongs to another workspace folder. Another project, or another folder of the same window, has its own.
 - A saved site matches the exact host: `a.docs.example.com`, `example.com` and `docs.example.com:8443` are not `docs.example.com`. An address with a user name or password is never matched by a saved site.

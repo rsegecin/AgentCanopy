@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OperationId, RestorePreview } from '../../../shared';
 import { DEFAULT_SETTINGS } from '../../../shared';
-import { collectGarbage } from '../store';
+import { collectGarbage, isCaseInsensitiveVolume } from '../store';
 import { FakeClock, recordsOf, sha } from '../tracker/test-support';
 import { p } from '../review/test-helpers';
 import { makeCheckpointHarness, type CheckpointHarness } from './test-helpers';
@@ -270,11 +270,11 @@ describe("F3: a save that lands while AgentCanopy writes is not the agent's", ()
 });
 
 describe('F4 and F5: deletions and writes that wait for each other', () => {
-  it('F4a: a case-only rename comes back under the original name with one default restore', async () => {
+  it('F4a: a case-only rename comes back under the original name with one default restore', async (ctx) => {
+    if (!(await isCaseInsensitiveVolume(h.env.root))) ctx.skip(); // two files on such a volume
     await h.env.write({ 'README.md': 'the user wrote this\n' });
     await h.sync();
     await h.turn((t) => t.command(() => fs.rename(h.env.abs('README.md'), h.env.abs('Readme.md'))));
-    if (!(await fs.readdir(h.env.root)).includes('Readme.md')) return; // a volume that tells cases apart
     const k = await newest();
     const prev = await preview(k);
     expect(

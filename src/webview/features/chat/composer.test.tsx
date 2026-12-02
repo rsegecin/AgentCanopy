@@ -387,7 +387,7 @@ describe('Composer while a turn runs', () => {
     it('puts the configuration changes before an already queued message', () => {
       renderWithHost(<Composer />, runningIn('agent', { queued: queuedMessage() }, config));
       expect(hints()).toEqual([
-        'Keep or revert the configuration changes in the changes card below the chat before sending in Agent mode.',
+        'Keep or revert the configuration changes below the chat before sending in Agent mode.',
       ]);
     });
 
@@ -723,10 +723,10 @@ describe('Composer with pending configuration changes', () => {
   const send = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send' });
   const hint = () =>
     screen.getByText(
-      'Keep or revert the configuration changes in the changes card below the chat before sending in Agent mode.',
+      'Keep or revert the configuration changes below the chat before sending in Agent mode.',
     );
 
-  it('disables Send and Enter in Agent mode, keeps the text, and names the changes card', () => {
+  it('disables Send and Enter in Agent mode, keeps the text, and says where to decide', () => {
     const { host } = renderWithHost(<Composer />, pending('agent'));
     type('go on');
     expect(send().disabled).toBe(true);
@@ -734,7 +734,7 @@ describe('Composer with pending configuration changes', () => {
     fireEvent.click(send());
     expect(host.postedOf('turn.send')).toHaveLength(0);
     expect(box().value).toBe('go on');
-    expect(hint().textContent).toContain('changes card below the chat');
+    expect(hint().textContent).toContain('below the chat');
     expect(hint().getAttribute('role')).toBe('status');
     expect(box().getAttribute('aria-describedby')).toBe(hint().id);
     expect(send().getAttribute('aria-describedby')).toBe(hint().id);
@@ -755,7 +755,9 @@ describe('Composer with pending configuration changes', () => {
     const { host } = renderWithHost(<Composer />, pending(mode));
     type('question');
     expect(send().disabled).toBe(false);
-    expect(screen.queryByText(/changes card below the chat/)).toBeNull();
+    expect(
+      screen.queryByText(/Keep or revert the configuration changes below the chat/),
+    ).toBeNull();
     enter();
     expect(host.postedOf('turn.send')).toEqual([
       { type: 'turn.send', text: 'question', mode, model: 'default' },
@@ -767,7 +769,9 @@ describe('Composer with pending configuration changes', () => {
     type('hello');
     fireEvent.click(screen.getByRole('radio', { name: 'Ask' }));
     expect(send().disabled).toBe(false);
-    expect(screen.queryByText(/changes card below the chat/)).toBeNull();
+    expect(
+      screen.queryByText(/Keep or revert the configuration changes below the chat/),
+    ).toBeNull();
     expect(box().getAttribute('aria-describedby')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Agent' }));
     expect(send().disabled).toBe(true);
@@ -797,7 +801,9 @@ describe('Composer with pending configuration changes', () => {
 
   it('does not add the hint over a provider problem', () => {
     renderWithHost(<Composer />, { ...pending('agent'), trusted: false });
-    expect(screen.queryByText(/changes card below the chat/)).toBeNull();
+    expect(
+      screen.queryByText(/Keep or revert the configuration changes below the chat/),
+    ).toBeNull();
     expect(box().getAttribute('aria-describedby')).toBe(screen.getByRole('status').id);
   });
 });
@@ -1136,6 +1142,93 @@ describe('Composer mode and model', () => {
     expect(Array.from(select.options).map((o) => o.value)).toEqual(['default', 'opus', 'custom-x']);
     expect(select.value).toBe('custom-x');
   });
+
+  it('shows the label of each option as its visible text', () => {
+    renderWithHost(<Composer />);
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual(['Default', 'Opus']);
+  });
+
+  describe('delegate choices', () => {
+    const models = [
+      { id: 'default', label: 'Default', custom: false },
+      { id: 'opus', label: 'Opus 5.5', custom: false, resolved: 'claude-opus-5-5' },
+      {
+        id: 'opus+delegate',
+        label: 'Opus 5.5 · orchestrate and delegate',
+        custom: false,
+        resolved: 'claude-opus-5-5',
+      },
+    ];
+    const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Model' });
+    const withModel = (model: string, list = models) =>
+      makeState({ models: list, active: makeActive('c1', { meta: { model } }) });
+
+    it('reads an unlisted delegate choice as the model orchestrating, and keeps it selectable', () => {
+      renderWithHost(<Composer />, withModel('x+delegate'));
+      expect(select().value).toBe('x+delegate');
+      const option = Array.from(select().options).find((o) => o.value === 'x+delegate');
+      expect(option?.textContent).toBe('x · orchestrate and delegate');
+      expect(select().selectedOptions[0]?.textContent).toBe('x · orchestrate and delegate');
+    });
+
+    it('uses the label of the listed base model for an unlisted delegate choice', () => {
+      renderWithHost(<Composer />, withModel('opus+delegate', models.slice(0, 2)));
+      expect(select().value).toBe('opus+delegate');
+      expect(select().selectedOptions[0]?.textContent).toBe('Opus 5.5 · orchestrate and delegate');
+    });
+
+    it('keeps the raw id for an unlisted model that is not a delegate choice', () => {
+      renderWithHost(<Composer />, withModel('+delegate'));
+      expect(select().selectedOptions[0]?.textContent).toBe('+delegate');
+    });
+
+    it('sets the title to the resolved id of the selected entry', () => {
+      const { init } = renderWithHost(<Composer />, withModel('opus'));
+      expect(select().getAttribute('title')).toBe('claude-opus-5-5');
+      init(withModel('opus+delegate'), 1);
+      expect(select().getAttribute('title')).toBe('claude-opus-5-5');
+    });
+
+    it('has no title when the selected entry has no resolved id', () => {
+      const { init } = renderWithHost(<Composer />, withModel('default'));
+      expect(select().hasAttribute('title')).toBe(false);
+      init(withModel('x+delegate'), 1);
+      expect(select().hasAttribute('title')).toBe(false);
+    });
+
+    it('posts the full choice for an open conversation, and the send carries it unchanged', () => {
+      const { host, init } = renderWithHost(<Composer />, withModel('default'));
+      fireEvent.change(select(), { target: { value: 'opus+delegate' } });
+      expect(host.postedOf('conversation.setModel')).toEqual([
+        { type: 'conversation.setModel', conversationId: convId('c1'), model: 'opus+delegate' },
+      ]);
+      // The host owns the state: the selection moves when the host says so.
+      init(withModel('opus+delegate'), 1);
+      expect(select().value).toBe('opus+delegate');
+      type('go');
+      enter();
+      expect(host.postedOf('turn.send')).toEqual([
+        {
+          type: 'turn.send',
+          conversationId: convId('c1'),
+          text: 'go',
+          mode: 'ask',
+          model: 'opus+delegate',
+        },
+      ]);
+    });
+
+    it('sends the full choice of a new conversation', () => {
+      const { host } = renderWithHost(<Composer />, makeState({ models }));
+      fireEvent.change(select(), { target: { value: 'opus+delegate' } });
+      type('go');
+      enter();
+      expect(host.postedOf('turn.send')).toEqual([
+        { type: 'turn.send', text: 'go', mode: 'ask', model: 'opus+delegate' },
+      ]);
+    });
+  });
 });
 
 describe('Composer Auto switch', () => {
@@ -1348,9 +1441,9 @@ describe('Composer Auto switch', () => {
   describe('the mode description', () => {
     const OFF = 'Can edit files and run tools, with your approval.';
     const WITH_COMMANDS =
-      'Can edit files and run commands. Protected files and anything outside the folder still ask.';
+      'Can edit files and run commands. .git and .env files and anything outside the folder still ask.';
     const WITHOUT_COMMANDS =
-      'Can edit files. Commands, protected files and anything outside the folder still ask.';
+      'Can edit files. Commands, .git and .env files and anything outside the folder still ask.';
     const describedBy = (name: string) =>
       document.getElementById(radio(name).getAttribute('aria-describedby') as string);
     const visibleDescription = () =>
@@ -1388,6 +1481,28 @@ describe('Composer Auto switch', () => {
         expect(describedBy('Agent')?.textContent).toBe(WITHOUT_COMMANDS);
         expect(visibleDescription()).toEqual([WITHOUT_COMMANDS]);
         expect(screen.queryByText(OFF)).toBeNull();
+      });
+
+      it.each([
+        [
+          'all',
+          'Can edit files and run commands. Protected files and anything outside the folder still ask.',
+          'Can edit files. Commands, protected files and anything outside the folder still ask.',
+        ],
+        [
+          'none',
+          'Can edit files and run commands. Anything outside the folder still asks.',
+          'Can edit files. Commands and anything outside the folder still ask.',
+        ],
+      ] as const)('follows protectedEdits %s', (protectedEdits, withCommands, withoutCommands) => {
+        const withSetting = (on: boolean, commands: boolean) => {
+          const current = state(on, commands);
+          return { ...current, policySettings: { ...current.policySettings, protectedEdits } };
+        };
+        const { init } = renderWithHost(<Composer />, withSetting(true, true));
+        expect(describedBy('Agent')?.textContent).toBe(withCommands);
+        init(withSetting(true, false), 1);
+        expect(describedBy('Agent')?.textContent).toBe(withoutCommands);
       });
     });
 
@@ -1434,5 +1549,58 @@ describe('Composer Auto switch', () => {
     fireEvent.click(radio('Ask'));
     expect(screen.getByText("Auto is on for this conversation's Agent turns.")).toBeTruthy();
     expect(auto().disabled).toBe(false);
+  });
+});
+
+describe('Composer context meter', () => {
+  const usage = (contextTokens: number) => ({
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    contextTokens,
+    contextWindow: 1_000_000,
+  });
+  const meter = () => screen.queryByRole('button', { name: /^Context:/ });
+
+  it('shows the latest context size and compacts on click', () => {
+    const { host } = renderWithHost(
+      <Composer />,
+      makeState({
+        active: makeActive('c1', {
+          meta: { sessionId: 's1', mode: 'plan' },
+          turns: [makeTurn({ usage: usage(40_000) }), makeTurn({ usage: usage(162_300) })],
+        }),
+      }),
+    );
+    expect(meter()?.textContent).toBe('162K / 1M');
+    expect(meter()?.className).toContain('composer-meter--heavy');
+    fireEvent.click(meter() as HTMLElement);
+    expect(host.postedOf('turn.send')).toEqual([
+      {
+        type: 'turn.send',
+        conversationId: convId('c1'),
+        text: '/compact',
+        mode: 'plan',
+        model: 'default',
+      },
+    ]);
+  });
+
+  it('is hidden without a session or a reported size, and disabled while a turn runs', () => {
+    renderWithHost(<Composer />, makeState({ active: makeActive('c1', { turns: [makeTurn()] }) }));
+    expect(meter()).toBeNull();
+    cleanup();
+    renderWithHost(
+      <Composer />,
+      makeState({
+        active: makeActive('c1', {
+          meta: { sessionId: 's1' },
+          turns: [makeTurn({ status: 'running', usage: usage(5_000) })],
+        }),
+      }),
+    );
+    expect(meter()?.className).not.toContain('composer-meter--heavy');
+    expect((meter() as HTMLButtonElement).disabled).toBe(true);
   });
 });

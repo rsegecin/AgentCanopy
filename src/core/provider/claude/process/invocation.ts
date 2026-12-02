@@ -152,6 +152,14 @@ function sessionArgs(request: TurnRequest): string[] {
 }
 
 function buildSettings(request: TurnRequest): Record<string, unknown> {
+  const settings = profileSettings(request);
+  if (request.autoCompactTokens !== undefined) {
+    settings.autoCompactWindow = request.autoCompactTokens;
+  }
+  return settings;
+}
+
+function profileSettings(request: TurnRequest): Record<string, unknown> {
   const { profile, host } = request;
   // Calls that Claude Code would otherwise run without asking must reach the host, which decides.
   if (profile.kind === 'read-only') {
@@ -253,7 +261,8 @@ export async function prepareInvocation(request: TurnRequest): Promise<PreparedI
         ? 'Read,Grep,Glob,AskUserQuestion,WebSearch,WebFetch'
         : 'Read,Grep,Glob,AskUserQuestion',
       '--strict-mcp-config',
-      '--disable-slash-commands',
+      // Also turns off the built-in /compact, which a compact turn is.
+      ...(request.compact ? [] : ['--disable-slash-commands']),
       '--no-chrome',
     );
     if (profile.planTool && host.planToolName !== undefined) {

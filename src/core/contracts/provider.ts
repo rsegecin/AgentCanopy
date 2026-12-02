@@ -33,6 +33,13 @@ export interface ProjectConfigChoice {
   settings: 'use' | 'ignore';
   /** `ignore`: start only AgentCanopy's tool server. Read-only turns always ignore project servers. */
   mcp: 'use' | 'ignore';
+  /**
+   * True when `settings` is `use` and the project's settings hold more than the safe set: environment
+   * variables, hooks, helper commands, allow rules, extra directories, or a file that could not be
+   * read. Such settings can change what a command runs (`PATH`, `BASH_ENV`), so Agent mode then
+   * stops treating any command as read-only.
+   */
+  settingsBeyondSafeSet?: boolean;
 }
 
 export type ExecutionProfile =
@@ -89,6 +96,13 @@ export interface TurnRequest {
   host: HostEndpoint;
   /** Constant text appended to the provider's system prompt. */
   systemPromptAppend: string;
+  /**
+   * The turn only compacts the session it resumes: `prompt` is the provider's own compact command,
+   * which runs no tools. Absent on every other turn.
+   */
+  compact?: true;
+  /** Context size at which the provider compacts the session on its own. Absent: its default. */
+  autoCompactTokens?: number;
   /** An existing private directory (mode 0700) where the adapter writes this turn's config files. */
   runDir: string;
 }
@@ -121,7 +135,14 @@ export interface AgentProvider {
   readonly displayName: string;
   /** Finds the provider and reports version, sign-in state and capabilities. Never throws. */
   detect(signal?: AbortSignal): Promise<ProviderStatus>;
-  listModels(customModels: readonly string[]): ModelInfo[];
+  /**
+   * The model choices to offer. `known` maps an alias of this provider to the full id it was last
+   * seen to run, as reported by a finished turn; it only shapes labels.
+   */
+  listModels(
+    customModels: readonly string[],
+    known?: Readonly<Record<string, string>>,
+  ): ModelInfo[];
   /**
    * The command a user runs to sign in to this provider, using the executable found by the last
    * detection. Undefined when the provider was not found. Nothing here touches credentials.

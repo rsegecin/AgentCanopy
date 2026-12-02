@@ -32,6 +32,21 @@ export interface UsageInfo {
   contextTokens?: number;
 }
 
+/** Token counts of one model request, as the provider reported them. */
+export interface CallTokens {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+}
+
+/** One model request finished. Subagent requests carry the tool call that started the subagent. */
+export interface CallUsageEvent extends CallTokens {
+  type: 'call-usage';
+  model: string;
+  parentToolCallId: string | null;
+}
+
 export interface SessionEvent {
   type: 'session';
   sessionId: string;
@@ -49,6 +64,8 @@ export interface StatusEvent {
   type: 'status';
   state: 'running' | 'idle' | 'compacting' | 'retrying';
   detail?: string;
+  /** Set when the provider has just compacted the session. */
+  compacted?: { trigger: 'manual' | 'auto' | 'unknown'; preTokens?: number; postTokens?: number };
 }
 
 export interface TextDeltaEvent {
@@ -134,6 +151,8 @@ export interface ResultEvent {
   numTurns: number;
   durationMs: number;
   usage?: UsageInfo;
+  /** Totals per model for the whole turn, subagents included, when the provider reports them. */
+  byModel?: Record<string, CallTokens & { costUsd?: number }>;
   permissionDenials: { toolName: string; toolCallId: string }[];
   terminalReason?: string;
 }
@@ -146,6 +165,7 @@ export interface UnknownEvent {
 
 export type AgentEvent =
   | SessionEvent
+  | CallUsageEvent
   | StatusEvent
   | TextDeltaEvent
   | AssistantBlockEvent

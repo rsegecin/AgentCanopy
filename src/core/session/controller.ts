@@ -3,13 +3,18 @@ import { join, posix, resolve } from 'node:path';
 import {
   AttachmentSchema,
   EMPTY_VIEW_STATE,
+  MAX_CHANGES_LISTED,
   MAX_IMAGES_PER_MESSAGE,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_BYTES_PER_MESSAGE,
   RelPathSchema,
   WebviewMessageSchema,
+  parseModelChoice,
+  protectedEditsPhrase,
+  stillAsksList,
 } from '../../shared';
 import type {
+  ModelInfo,
   AsideAnchor,
   AssistantMessage,
   Attachment,
@@ -74,6 +79,7 @@ import {
   type SavedPermissions,
 } from '../policy';
 import type { RuleStore } from '../policy/agent';
+import type { DirectoryAccess } from '../policy/grants/directory';
 import { createProjectConfigDecisions, inspectProjectConfig } from '../policy/project-config';
 import { isAlive, stopOrphan } from '../provider/claude';
 import { isNotFound, newId, redact, sha256Hex } from '../util';
@@ -104,6 +110,8 @@ type Report = (level: 'info' | 'warning' | 'error', text: string) => void;
 import { asideOps, asidesOf } from './asides';
 import { createAutoReset } from './auto-reset';
 import type { AutoReset } from './auto-reset';
+import { createLearnedModels } from './learned-models';
+import type { LearnedModels } from './learned-models';
 import { REFRESH_ACTION, SIGN_IN_ACTION, bannerKey, computeBanners } from './banners';
 import { decodeBase64, matchesImageSignature } from './images';
 import { isInside, resolveInsideWorkspace } from './paths';
@@ -112,6 +120,7 @@ import {
   answerProblem,
   canonicalJson,
   directoryDialog,
+  editDirectoryDialog,
   switchDialog,
 } from './prompts';
 import type { PendingPrompt } from './prompts';
@@ -149,10 +158,28 @@ const ALLOWED_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
 type SendMessage = Extract<WebviewMessage, { type: 'turn.send' }>;
 
+/** What `sendTurn` decided about Auto before its gate, and what the gate needs to turn it on. */
+interface AutoDecision {
+  auto: boolean;
+  turningOn: boolean;
+  /** Taken before the gate: a change of any of them during its dialog keeps Auto off. */
+  snapshot: { offs: number; resets: number; settings: string };
+}
+
 /** What differs when a turn is started by approving a plan instead of by the composer. */
 interface TurnOptions {
-  /** Runs after every check has passed and before anything is created. Returns the prompt, or false to stop. */
-  gate?: (decided: { auto: boolean }) => Promise<{ promptText: string } | false>;
+  /**
+   * Runs after every check has passed and before anything is created. Returns the prompt, or false to
+   * stop. `auto` is whether the turn may run with Auto; `turningOn` says that Auto is off for the
+   * conversation and the gate's own native dialog is what turns it on (`turnsOnAuto`).
+   */
+  gate?: (decided: AutoDecision) => Promise<{ promptText: string } | false>;
+  /**
+   * The gate's native dialog also turns Agent mode's Auto on for the conversation (a plan approval),
+   * when Auto is offered and the workspace is trusted. The gate does the turning on; until it has,
+   * the turn does not run with Auto.
+   */
+  turnsOnAuto?: boolean;
   /** Called once the turn exists and has been started. */
   onStarted?: (run: TurnRun) => void;
   /** The message does not take the view's queued attachments. */
@@ -191,6 +218,19 @@ function titleOf(text: string): string | undefined {
 
 function assertNever(value: never): never {
   throw new Error(`unhandled message ${typeOf(value)}`);
+}
+
+/**
+ * The chat commands the composer understands, as in Claude Code: `/clear` starts a new conversation
+ * and `/compact [focus]` asks Claude Code to summarize the session. Anything else is a message.
+ */
+export function chatCommand(
+  text: string,
+): { kind: 'clear' } | { kind: 'compact'; focus: string } | undefined {
+  const match = /^\/(clear|compact)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) return undefined;
+  if (match[1] === 'clear') return match[2] === undefined ? { kind: 'clear' } : undefined;
+  return { kind: 'compact', focus: match[2]?.trim() ?? '' };
 }
 
 class Controller implements AppController {
@@ -266,6 +306,8 @@ class Controller implements AppController {
   private autoResetWarned = false;
   /** The machine-wide reset of Auto (`autoReset`), created on first use. */
   private autoResetStore: AutoReset | undefined;
+  /** The full ids that finished turns reported for model aliases (`learnedModels`), created on first use. */
+  private learnedModelsStore: LearnedModels | undefined;
   /**
    * Views whose first message is creating its conversation with the draft's Auto. An off without an
    * id from such a view sets `cancelled`, and the conversation is then created (or set) without it.
@@ -309,6 +351,10 @@ class Controller implements AppController {
     if (this.started) return;
     this.started = true;
     this.recomputeEnvironment();
+    // What turns on this machine reported for the model aliases only shapes labels, so the
+    // environment above does not wait for the file; the list is corrected once it is read.
+    await this.learnedModels.refresh();
+    if (!this.disposed) this.state.patchGlobal({ models: this.modelList() });
     await this.openStore();
     await this.startTracker();
     try {
@@ -347,6 +393,7 @@ class Controller implements AppController {
     // A reset of Auto that could not be saved gets one more try, and what is being written finishes.
     await this.autoResetStore?.refresh();
     await this.autoResetStore?.idle();
+    await this.learnedModelsStore?.idle();
     try {
       await this.store?.flush();
     } catch (error) {
@@ -412,7 +459,6 @@ class Controller implements AppController {
     const { env } = this.deps;
     this.fileSearch.invalidate();
     const settings = env.settings();
-    const provider = this.provider();
     const status = this.state.global.provider;
     this.state.patchGlobal({
       trusted: env.trusted(),
@@ -421,13 +467,14 @@ class Controller implements AppController {
       agentAuto: { offered: settings.agentAuto, commands: !settings.alwaysAskCommands },
       policySettings: {
         editApproval: settings.editApproval,
+        protectedEdits: settings.protectedEdits,
         alwaysAskCommands: settings.alwaysAskCommands,
         askWebTools: settings.askWebTools,
         autoOffered: settings.agentAuto,
         autoWebTools: settings.agentAutoWebTools,
         sandbox: settings.sandbox,
       },
-      models: provider ? provider.listModels(settings.customModels) : [],
+      models: this.modelList(),
       banners: this.banners(status),
     });
     this.settleAuto(settings.agentAuto);
@@ -510,13 +557,44 @@ class Controller implements AppController {
     if (token !== this.detectToken || this.disposed) return;
     this.state.patchGlobal({
       provider: status,
-      models: provider.listModels(this.deps.env.settings().customModels),
+      models: this.modelList(),
       banners: this.banners(status),
     });
   }
 
   private provider(): AgentProvider | undefined {
     return this.deps.providers.list()[0];
+  }
+
+  /** The models the provider offers: its own list, the custom ids, and the full ids learned for aliases. */
+  private modelList(): ModelInfo[] {
+    const provider = this.provider();
+    if (!provider) return [];
+    return provider.listModels(
+      this.deps.env.settings().customModels,
+      this.learnedModels.get(provider.id),
+    );
+  }
+
+  /**
+   * A turn that completed has told which full id its model alias ran as: it is remembered, and the
+   * models in every view are updated. Only a built-in alias (or `default`) is learned, never a custom
+   * id. Changes nothing else (no `recomputeEnvironment`, which would act on Auto). Never throws.
+   */
+  private learnModel(run: TurnRun): void {
+    try {
+      const reported = run.reportedModel;
+      const base = run.providerModel;
+      if (reported === undefined || reported.length === 0 || reported === base) return;
+      const provider = this.deps.providers.get(run.providerId);
+      if (!provider) return;
+      if (!provider.listModels([]).some((model) => !model.custom && model.id === base)) return;
+      if (this.learnedModels.record(provider.id, base, reported)) {
+        this.state.patchGlobal({ models: this.modelList() });
+      }
+    } catch (error) {
+      this.logger.warn('a model id could not be learned', { error: redact(String(error)) });
+    }
   }
 
   private banners(provider: ProviderStatus | null): Banner[] {
@@ -587,6 +665,15 @@ class Controller implements AppController {
     // when it was turned on after the last reset on this machine.
     if (!this.deps.env.settings().agentAuto) this.settleAuto(false);
     else this.clearStaleAuto(store);
+  }
+
+  /** The full ids learned for model aliases, kept in the global storage directory (in memory only without one). */
+  private get learnedModels(): LearnedModels {
+    this.learnedModelsStore ??= createLearnedModels({
+      dir: this.deps.env.globalStorageDir(),
+      logger: this.logger,
+    });
+    return this.learnedModelsStore;
   }
 
   /** The reset of Auto, kept in the global storage directory (in memory only without one). */
@@ -683,7 +770,7 @@ class Controller implements AppController {
         createReadOnlyTripwire({ logger }),
         tracker.observer,
         engine.observer,
-        this.reviewNotice(tracker, engine),
+        this.turnChanges(tracker, engine),
       ];
       this.unsubscribe.push(
         tracker.onDidChangeStatus(() => {
@@ -1045,8 +1132,8 @@ class Controller implements AppController {
    * - turn Agent mode's Auto off, for a conversation or for its own draft, at any time and without a
    *   dialog (it only takes approvals away), and ask for the dialog that turns it on again and again;
    *   send turns and queue messages in a conversation where the user turned Auto on, which then run
-   *   commands and edits inside the folder without a prompt. It cannot turn Auto on: only the native
-   *   dialog does, between turns;
+   *   commands and edits inside the folder without a prompt. It cannot turn Auto on: only a native
+   *   dialog does, between turns (the Auto dialog, or a plan approval, which says so in full);
    * - remove any saved permission of the folder its view shows, and turn any of that folder's switches
    *   off, at any time and without a dialog (that only takes approvals away), and ask for the dialogs
    *   that add a permission again and again. It cannot add a permission or turn a switch on: only a
@@ -1174,7 +1261,10 @@ class Controller implements AppController {
         await this.setPermissionSwitch(view, message.name, message.on);
         return;
       case 'permissions.addDirectory':
-        await this.addPermissionDirectory(view);
+        await this.addPermissionDirectory(view, 'read');
+        return;
+      case 'permissions.addEditDirectory':
+        await this.addPermissionDirectory(view, 'edit');
         return;
 
       case 'plan.setLocked':
@@ -1199,11 +1289,11 @@ class Controller implements AppController {
         await this.openReviewDiff(view, message.path);
         return;
       case 'review.openAll':
-        await this.openAllChanges(view);
+        await this.openAllChanges(view, message.paths);
         return;
       case 'review.acceptAll':
         if (this.acceptRefused(view)) return;
-        await this.reviewAction(view, (engine, key) => engine.acceptAll(key));
+        await this.reviewAction(view, (engine, key) => engine.acceptAll(key, message.paths));
         return;
       case 'review.acceptFile':
         if (this.acceptRefused(view)) return;
@@ -1213,7 +1303,7 @@ class Controller implements AppController {
         await this.rejectFileForView(view, message.path);
         return;
       case 'review.rejectAll':
-        await this.rejectAllForView(view, message.includePaths);
+        await this.rejectAllForView(view, message.includePaths, message.paths);
         return;
 
       case 'config.keep':
@@ -1523,11 +1613,21 @@ class Controller implements AppController {
       view.apply([{ op: 'set', path: ['draftAgentAuto'], value: true }]);
       return;
     }
+    await this.writeAutoOn(view, id, since);
+  }
+
+  /**
+   * Stores Auto on for a conversation, from `since` (a time `autoReset.stamp()` recorded after the
+   * user confirmed a native dialog that says so). On failure Auto is off for the host and the view is
+   * told. Resolves whether it is on.
+   */
+  private async writeAutoOn(view: ViewRecord, id: ConversationId, since: number): Promise<boolean> {
     const { store } = this;
-    if (!store) return;
+    if (!store) return false;
     try {
       // It counts until the setting is next seen off.
       await this.updateMeta(store, id, { agentAuto: true, agentAutoSince: since });
+      return true;
     } catch (error) {
       this.logger.warn('Auto could not be turned on', { error: redact(String(error)) });
       // Whatever the store kept (it may still say on), Auto is off for the host: the next meta
@@ -1536,6 +1636,7 @@ class Controller implements AppController {
       const current = this.state.runtimes.get(id);
       if (current) this.forceAutoOff(current);
       this.state.toast(view, 'warning', TEXT.autoNotSaved);
+      return false;
     }
   }
 
@@ -1583,13 +1684,18 @@ class Controller implements AppController {
 
   /** The values of the settings the dialog that turns Auto on names, as one comparable string. */
   private autoDialogSettings(): string {
-    const { alwaysAskCommands, agentAutoWebTools, sandbox } = this.deps.env.settings();
-    return JSON.stringify([alwaysAskCommands, agentAutoWebTools, sandbox]);
+    const { alwaysAskCommands, agentAutoWebTools, sandbox, protectedEdits } =
+      this.deps.env.settings();
+    return JSON.stringify([alwaysAskCommands, agentAutoWebTools, sandbox, protectedEdits]);
   }
 
   /** The text of the dialog that turns Auto on, from the settings and capabilities of this moment. */
   private autoDialogDetail(title: string | undefined, folder: FolderInfo): string {
-    const settings = this.deps.env.settings();
+    return [this.autoDialogWhere(title, folder), ...this.autoDisclosure()].join('\n\n');
+  }
+
+  /** The folder and conversation lines of a dialog that turns Auto on. */
+  private autoDialogWhere(title: string | undefined, folder: FolderInfo): string {
     // The folder's path first, on its own line, escaped rather than collapsed so that two paths
     // never look alike (the folder's name is not shown: a workspace file can set it to anything,
     // also to a fake path); the title (which the webview can set) comes after it, cut, on one line.
@@ -1601,7 +1707,15 @@ class Controller implements AppController {
           ? `${chars.slice(0, DIALOG_TITLE_LENGTH - 1).join('')}…`
           : title;
     const path = oneLineText(shownPath(folder.path, homeDirectory()));
-    const where = `Folder: ${path}\nConversation: ${oneLineText(named)}`;
+    return `Folder: ${path}\nConversation: ${oneLineText(named)}`;
+  }
+
+  /**
+   * What every dialog that turns Auto on says about it, from the settings and capabilities of this
+   * moment. The settings it names are those of `autoDialogSettings`.
+   */
+  private autoDisclosure(): string[] {
+    const settings = this.deps.env.settings();
     const what = settings.alwaysAskCommands
       ? 'Agent turns in this conversation run edits inside the folder without asking for each one. Terminal commands still ask, because agentCanopy.agent.alwaysAskCommands is on.'
       : 'Agent turns in this conversation run terminal commands and edits inside the folder without asking for each one. Commands run with your privileges.';
@@ -1610,17 +1724,27 @@ class Controller implements AppController {
       : this.state.global.provider?.capabilities.sandbox === true
         ? 'The sandbox is requested by your settings; AgentCanopy cannot verify that it is active. With Auto on, a command cannot leave it.'
         : 'The sandbox setting is on, but the sandbox is not available on this platform: commands are not sandboxed.';
+    const protectedFiles = protectedEditsPhrase(settings.protectedEdits);
+    const asks = stillAsksList([
+      protectedFiles,
+      'anything outside the folder',
+      settings.agentAutoWebTools ? undefined : 'web access',
+      'other tools',
+    ]);
     const stillAsks = settings.agentAutoWebTools
-      ? 'Still asks: protected files, anything outside the folder and other tools. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).'
-      : 'Still asks: protected files, anything outside the folder, web access and other tools.';
+      ? `Still asks: ${asks}. Web fetch and web search also run without asking (agentCanopy.agent.auto.webTools).`
+      : `Still asks: ${asks}.`;
+    const undo =
+      protectedFiles === undefined
+        ? 'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network.'
+        : `Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change ${protectedFiles} without asking.`;
     return [
-      where,
       what,
       sandbox,
       stillAsks,
-      'Review and checkpoints undo file changes inside the folder only. They do not undo what a command does outside it, to Git or over the network, and a command can change protected files without asking.',
+      undo,
       'Auto stays on for this conversation, also for queued messages and approved plans, until you turn it off.',
-    ].join('\n\n');
+    ];
   }
 
   /**
@@ -1937,6 +2061,15 @@ class Controller implements AppController {
       return refuse(text);
     };
 
+    const command = chatCommand(message.text);
+    if (command?.kind === 'clear') {
+      // As the "+" button: a new conversation, so the next message starts with an empty context.
+      if (view) {
+        this.startDraft(view, undefined);
+        view.event({ kind: 'focus-composer' });
+      }
+      return true;
+    }
     if (!env.trusted()) return refuse(TEXT.untrustedRefusal);
     const folders = env.folders();
     if (folders.length === 0) return refuse(TEXT.noFolder);
@@ -1958,6 +2091,14 @@ class Controller implements AppController {
       if (!runtime) return refuse(TEXT.conversationGone);
     }
     if (this.disposed) return false;
+    if (command?.kind === 'compact') {
+      // Only a session Claude Code already holds can be compacted, and never beside a running turn.
+      const meta = runtime?.data.meta;
+      if (meta?.sessionId === undefined || meta.fork?.exactness === 'pending') {
+        return refuse(TEXT.nothingToCompact);
+      }
+      if (view?.creating || (runtime && this.isBusy(runtime.id))) return refuse(TEXT.turnRunning);
+    }
     if (view?.creating || (runtime && this.isBusy(runtime.id))) {
       // A turn runs in the conversation and nothing else holds it: Agent and Plan messages wait for
       // it, and a question in Ask mode runs alongside it as a side question.
@@ -2021,7 +2162,21 @@ class Controller implements AppController {
     }
     // Decided once, here, synchronously and before any gate: the profile (the sandbox lock), the plan
     // dialog and the turn all follow this value. Later it can only be taken away.
-    const autoWanted = message.mode === 'agent' && settings.agentAuto && this.autoOn(conversation);
+    const alreadyOn = this.autoOn(conversation);
+    // A plan approval's dialog turns Auto on: the profile is built for it now, and the turn runs
+    // with it only if the gate managed to turn it on (checked below).
+    const turningOn =
+      message.mode === 'agent' &&
+      options.turnsOnAuto === true &&
+      !alreadyOn &&
+      settings.agentAuto &&
+      existing !== undefined;
+    const autoWanted = message.mode === 'agent' && settings.agentAuto && (alreadyOn || turningOn);
+    const autoSnapshot = {
+      offs: this.autoOffs.get(conversation.id) ?? 0,
+      resets: this.autoResets,
+      settings: this.autoDialogSettings(),
+    };
     if (draftAuto && view) this.clearDraftAuto(view);
     const profile = policy.profile({
       mode: message.mode,
@@ -2049,7 +2204,7 @@ class Controller implements AppController {
       if (held !== undefined) this.reserved.add(held);
       let outcome: Awaited<ReturnType<NonNullable<TurnOptions['gate']>>>;
       try {
-        outcome = await options.gate({ auto: autoWanted });
+        outcome = await options.gate({ auto: autoWanted, turningOn, snapshot: autoSnapshot });
       } finally {
         if (held !== undefined) this.reserved.delete(held);
       }
@@ -2107,7 +2262,9 @@ class Controller implements AppController {
 
     // The sending view's attachments go into the message. They are taken before the view shows the
     // new conversation, which would clear them.
-    const fromDraft = !options.queuedInput && !options.noAttachments && view !== undefined;
+    // A compact turn leaves the draft's attachments for the next message.
+    const fromDraft =
+      !options.queuedInput && !options.noAttachments && command === undefined && view !== undefined;
     const taken = options.queuedInput
       ? [...options.queuedInput.attachments]
       : fromDraft
@@ -2134,6 +2291,7 @@ class Controller implements AppController {
       settings,
       text: message.text,
       ...(promptText !== undefined ? { promptText } : {}),
+      ...(command?.kind === 'compact' ? { compact: { focus: command.focus } } : {}),
       mode: message.mode,
       model: message.model,
       attachments,
@@ -2216,6 +2374,7 @@ class Controller implements AppController {
         this.fireRunningChanged();
         // Only after a turn that completed: after a stop or an error the message waits for the user.
         if (status === 'completed') {
+          this.learnModel(run);
           this.dispatchQueued(run.conversationId).catch((error: unknown) => {
             this.logger.error('a queued message could not be sent', {
               error: redact(String(error)),
@@ -2674,6 +2833,7 @@ class Controller implements AppController {
           ...(turn.forkPointEventId !== undefined
             ? { forkPointEventId: turn.forkPointEventId }
             : {}),
+          ...(turn.sessionId !== undefined ? { sessionId: turn.sessionId } : {}),
         })),
         running: false,
         release,
@@ -2771,11 +2931,11 @@ class Controller implements AppController {
   }
 
   /**
-   * Lets the user pick a directory in the native folder picker, and saves it as readable for the
-   * folder the view shows after the policy's checks and a native confirmation that names it. The
-   * path never comes from the webview.
+   * Lets the user pick a directory in the native folder picker, and saves it as readable (`access`
+   * 'read') or as editable and readable (`access` 'edit') for the folder the view shows, after the
+   * policy's checks and a native confirmation that names it. The path never comes from the webview.
    */
-  private async addPermissionDirectory(view: ViewRecord): Promise<void> {
+  private async addPermissionDirectory(view: ViewRecord, access: DirectoryAccess): Promise<void> {
     const { grants } = this;
     if (!grants) {
       this.state.toast(view, 'info', TEXT.notAvailableYet);
@@ -2787,7 +2947,7 @@ class Controller implements AppController {
       // Held from the picker to the end, so the view asks for one dialog at a time.
       this.permissionDialogs.add(view.id);
       try {
-        await this.pickAndSaveDirectory(view, grants, folder);
+        await this.pickAndSaveDirectory(view, grants, folder, access);
       } finally {
         this.permissionDialogs.delete(view.id);
       }
@@ -2800,11 +2960,13 @@ class Controller implements AppController {
     view: ViewRecord,
     grants: GrantStore,
     folder: FolderInfo,
+    access: DirectoryAccess,
   ): Promise<void> {
+    const editing = access === 'edit';
     let picked: string | undefined;
     try {
       picked = await this.deps.ui.pickDirectory({
-        title: 'Allow reads in a folder',
+        title: editing ? 'Allow edits in a folder' : 'Allow reads in a folder',
         openLabel: 'Choose Folder',
       });
     } catch (error) {
@@ -2816,18 +2978,26 @@ class Controller implements AppController {
       folderPath: folder.path,
       granted: grants.get(folder.key),
       sensitiveRoots: () => this.sensitiveRoots(),
+      access,
     });
     if ('refused' in result) {
-      this.state.toast(view, 'warning', TEXT.directoryRefusal[result.refused]);
+      const refusals = editing ? TEXT.editDirectoryRefusal : TEXT.directoryRefusal;
+      this.state.toast(view, 'warning', refusals[result.refused]);
       return;
     }
-    if (!(await this.confirmPermission(directoryDialog(result.dir, folder.path)))) return;
+    const dialog = editing
+      ? editDirectoryDialog(result.dir, folder.path)
+      : directoryDialog(result.dir, folder.path);
+    if (!(await this.confirmPermission(dialog))) return;
     if (!this.sameAfterDialog(view, folder.key)) {
       this.state.toast(view, 'warning', TEXT.permissionChangedDuringDialog);
       return;
     }
     try {
-      await grants.add(folder.key, { kind: 'read-directory', path: result.dir });
+      await grants.add(folder.key, {
+        kind: editing ? 'edit-directory' : 'read-directory',
+        path: result.dir,
+      });
     } catch (error) {
       this.logger.warn('a folder could not be saved as allowed', { error: redact(String(error)) });
       this.state.toast(view, 'warning', TEXT.permissionNotSaved);
@@ -3281,7 +3451,12 @@ class Controller implements AppController {
         decision = 'ignore';
       }
     }
-    if (decision === 'use') return { choice: use };
+    if (decision === 'use') {
+      // Settings beyond the safe set (env, hooks, helpers, allow rules, directories) are in force.
+      return {
+        choice: found.needsSettingsDecision ? { ...use, settingsBeyondSafeSet: true } : use,
+      };
+    }
     const choice: ProjectConfigChoice = {
       settings: found.needsSettingsDecision ? 'ignore' : 'use',
       mcp: found.needsMcpDecision ? 'ignore' : 'use',
@@ -3319,7 +3494,10 @@ class Controller implements AppController {
     const { saved } = this;
     if (!saved) return;
     if (!saved.has(folderKey, rule)) {
-      const outside = rule.kind === 'read-directory' || rule.kind === 'web-site';
+      const outside =
+        rule.kind === 'read-directory' ||
+        rule.kind === 'edit-directory' ||
+        rule.kind === 'web-site';
       this.state.toastConversation(
         conversationId,
         'warning',
@@ -3416,10 +3594,10 @@ class Controller implements AppController {
   }
 
   /**
-   * After an Agent turn: how many files it left pending for review. Runs after the tracker and the
-   * review engine have seen the turn.
+   * After an Agent turn: a `changes` part naming the files it left pending for review. Runs after
+   * the tracker and the review engine have seen the turn.
    */
-  private reviewNotice(tracker: WorkspaceTracker, engine: ReviewEngine): TurnObserver {
+  private turnChanges(tracker: WorkspaceTracker, engine: ReviewEngine): TurnObserver {
     return {
       afterTurn: async (context) => {
         if (context.mode !== 'agent') return [];
@@ -3434,11 +3612,14 @@ class Controller implements AppController {
             entry.status === 'pending' && entry.operationIds.some((id) => operations.has(id)),
         );
         if (touched.length === 0) return [];
-        const count = touched.length === 1 ? '1 file' : `${touched.length} files`;
         return [
           {
-            level: 'info',
-            text: `This turn changed ${count}. Review them in the changes card below the chat.`,
+            kind: 'changes',
+            operationIds: [...operations],
+            files: touched
+              .slice(0, MAX_CHANGES_LISTED)
+              .map((entry) => ({ path: entry.path, changeType: entry.changeType })),
+            more: Math.max(0, touched.length - MAX_CHANGES_LISTED),
           },
         ];
       },
@@ -3564,13 +3745,14 @@ class Controller implements AppController {
     await this.deps.ui.openChangeDiff(folder.key, path);
   }
 
-  private async openAllChanges(view: ViewRecord): Promise<void> {
+  private async openAllChanges(view: ViewRecord, paths?: readonly RelPath[]): Promise<void> {
     const folder = this.viewFolder(view);
     if (!folder || !this.engine) {
       this.state.toast(view, 'info', TEXT.notAvailableYet);
       return;
     }
-    await this.deps.ui.openAllChanges(folder.key);
+    if (paths === undefined) await this.deps.ui.openAllChanges(folder.key);
+    else await this.deps.ui.openAllChanges(folder.key, paths);
   }
 
   private async rejectFileForView(view: ViewRecord, path: RelPath): Promise<void> {
@@ -3583,13 +3765,17 @@ class Controller implements AppController {
     this.syncReviewEntries(view);
   }
 
-  private async rejectAllForView(view: ViewRecord, includePaths: RelPath[]): Promise<void> {
+  private async rejectAllForView(
+    view: ViewRecord,
+    includePaths: RelPath[],
+    scope?: readonly RelPath[],
+  ): Promise<void> {
     const folder = this.viewFolder(view);
     if (!folder) {
       this.state.toast(view, 'info', TEXT.notAvailableYet);
       return;
     }
-    await this.rejectAllWith(folder.key, includePaths, this.reportToView(view));
+    await this.rejectAllWith(folder.key, includePaths, this.reportToView(view), scope);
     this.syncReviewEntries(view);
   }
 
@@ -3694,6 +3880,7 @@ class Controller implements AppController {
     folderKey: FolderKey,
     rawPaths: readonly string[],
     report: Report,
+    scope?: readonly RelPath[],
   ): Promise<void> {
     const target = this.reviewTargetFor(folderKey, report);
     if (!target) return;
@@ -3703,7 +3890,15 @@ class Controller implements AppController {
       return parsed.success ? [parsed.data] : [];
     });
     try {
-      const preview = await engine.previewRejectAll(folderKey, includePaths);
+      let preview = await engine.previewRejectAll(folderKey, includePaths);
+      if (scope !== undefined) {
+        // A card rejects only its own files.
+        const inScope = new Set<string>(scope);
+        preview = {
+          willReject: preview.willReject.filter((path) => inScope.has(path)),
+          cannot: preview.cannot.filter((item) => inScope.has(item.path)),
+        };
+      }
       if (preview.willReject.length === 0) {
         // When something was refused, the reason (a running turn, for instance) says more than "nothing".
         const reason = preview.cannot[0]?.message;
@@ -3905,17 +4100,39 @@ class Controller implements AppController {
       },
       {
         noAttachments: true,
-        gate: async ({ auto }) => {
+        // Approving a plan is also the native confirmation that turns Auto on (owner's decision,
+        // 2026-11-16): the dialog says so in full, as the Auto dialog does.
+        turnsOnAuto: true,
+        gate: async ({ auto, turningOn, snapshot }) => {
           // Auto as `sendTurn` decided it for this turn (the profile has it too): the dialog says it
-          // is on exactly when the turn may run with it. It can only be turned off from here on.
-          const detail = this.planApprovalDetail(auto, version, stored.content.title, unanswered);
+          // is on, or will be turned on, exactly when the turn may run with it. From here on it can
+          // only be taken away.
+          const folder = this.deps.env.folders().find((candidate) => candidate.key === meta.folder);
+          const turnOn = turningOn && folder !== undefined;
+          const detail = this.planApprovalDetail(
+            auto && (turnOn || !turningOn),
+            version,
+            stored.content.title,
+            unanswered,
+            // The execution turn is sent with this same model choice.
+            parseModelChoice(meta.model).delegate,
+            turnOn ? { title: meta.title, folder } : undefined,
+          );
           let confirmed = false;
           try {
-            confirmed = await this.deps.ui.confirm({
-              title: 'Approve and execute this plan?',
-              detail,
-              confirmLabel: 'Approve and Execute',
-            });
+            confirmed = await this.deps.ui.confirm(
+              turnOn
+                ? {
+                    title: 'Approve and execute this plan with Auto?',
+                    detail,
+                    confirmLabel: 'Approve and Execute with Auto',
+                  }
+                : {
+                    title: 'Approve and execute this plan?',
+                    detail,
+                    confirmLabel: 'Approve and Execute',
+                  },
+            );
           } catch (error) {
             this.logger.warn('the confirmation could not be shown', {
               error: redact(String(error)),
@@ -3946,6 +4163,7 @@ class Controller implements AppController {
             );
             return false;
           }
+          if (turnOn) await this.turnOnAutoForPlan(view, id, snapshot);
           this.showPlan(approval.plan);
           return { promptText: renderExecutionPrompt(approval.plan, version) };
         },
@@ -3956,12 +4174,63 @@ class Controller implements AppController {
     );
   }
 
-  /** The text of the plan approval dialog. It says so when the execution turn will run with Auto. */
+  /**
+   * After a confirmed plan approval: turns Auto on for the conversation, as the Auto dialog does,
+   * unless something its dialog depended on changed while it was open. Then the turn runs without
+   * Auto and the view is told. Never throws.
+   */
+  private async turnOnAutoForPlan(
+    view: ViewRecord,
+    id: ConversationId,
+    snapshot: AutoDecision['snapshot'],
+  ): Promise<void> {
+    const unchanged = (): boolean =>
+      !this.disposed &&
+      !view.disposed &&
+      this.deps.env.settings().agentAuto &&
+      this.deps.env.trusted() &&
+      this.autoDialogSettings() === snapshot.settings &&
+      this.autoResets === snapshot.resets &&
+      // Turned off from anywhere while the dialog was open: the user's off wins.
+      (this.autoOffs.get(id) ?? 0) === snapshot.offs;
+    if (!unchanged()) {
+      if (!this.disposed && !view.disposed) {
+        this.state.toast(view, 'warning', TEXT.autoChangedDuringDialog);
+      }
+      return;
+    }
+    let since: number | undefined;
+    try {
+      // Later than every reset on this machine, and recorded there before anything is on.
+      since = await this.autoReset.stamp();
+    } catch (error) {
+      this.logger.warn('Auto could not be turned on', { error: redact(String(error)) });
+      this.state.toast(view, 'warning', TEXT.autoNotSaved);
+      return;
+    } finally {
+      this.applyAutoReset();
+    }
+    // The stamp read the reset file again: another window may have reset Auto meanwhile.
+    if (!unchanged() || since <= this.autoReset.lastSeenOff()) {
+      if (!this.disposed && !view.disposed) {
+        this.state.toast(view, 'warning', TEXT.autoChangedDuringDialog);
+      }
+      return;
+    }
+    await this.writeAutoOn(view, id, since);
+  }
+
+  /**
+   * The text of the plan approval dialog. It says so when the execution turn will run with Auto, and
+   * when approving turns Auto on (`turnOn`) it says everything the Auto dialog says.
+   */
   private planApprovalDetail(
     auto: boolean,
     version: number,
     title: string,
     unanswered: number,
+    delegate: boolean,
+    turnOn?: { title: string | undefined; folder: FolderInfo },
   ): string {
     const settings = this.deps.env.settings();
     const paragraphs = [
@@ -3971,7 +4240,20 @@ class Controller implements AppController {
     if (unanswered > 0) {
       paragraphs.push(`${unanswered} question(s) or decision(s) in this plan have no answer yet.`);
     }
-    if (auto) {
+    if (delegate) {
+      paragraphs.push(
+        'This conversation uses an "orchestrate and delegate" model: the model plans, decides and reviews, ' +
+          'and hands routine tasks to subagents on faster models (Haiku and Sonnet). ' +
+          "What a subagent does is approved, tracked and reviewed like the model's own work.",
+      );
+    }
+    if (turnOn) {
+      paragraphs.push(
+        'Approving also turns on Auto for this conversation.',
+        this.autoDialogWhere(turnOn.title, turnOn.folder),
+        ...this.autoDisclosure(),
+      );
+    } else if (auto) {
       paragraphs.push(
         settings.alwaysAskCommands
           ? 'Auto is on for this conversation: edits inside the folder will run without asking. Terminal commands still ask.'
@@ -4015,7 +4297,8 @@ class Controller implements AppController {
       const { prompt } = entry;
       const offered = prompt.kind === 'permission' ? prompt.alwaysRule?.kind : undefined;
       // A directory or a site is saved for a workspace folder, which the dialog must name.
-      const needsFolder = offered === 'read-directory' || offered === 'web-site';
+      const needsFolder =
+        offered === 'read-directory' || offered === 'edit-directory' || offered === 'web-site';
       const folder = needsFolder ? this.promptFolder(prompt) : undefined;
       if (needsFolder && !folder) {
         this.logger.info('an always answer was taken as allow once: its folder is not open');

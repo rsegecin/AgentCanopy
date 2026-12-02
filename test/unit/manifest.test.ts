@@ -52,13 +52,30 @@ describe('package.json configuration', () => {
     }
   });
 
+  it('defaults the model choice to fable+delegate', () => {
+    expect(properties['agentCanopy.defaultModel']).toMatchObject({
+      type: 'string',
+      default: 'fable+delegate',
+      scope: 'machine',
+    });
+  });
+
+  it('defaults protected edits inside the folder to git-env', () => {
+    expect(properties['agentCanopy.agent.protectedEdits']).toMatchObject({
+      type: 'string',
+      enum: ['all', 'git-env', 'none'],
+      default: 'git-env',
+      scope: 'machine',
+    });
+  });
+
   it('lists only exceptions that exist', () => {
     for (const key of Object.keys(NOT_MACHINE_SCOPED)) expect(properties[key], key).toBeDefined();
   });
 
   it.each([
     ['agentCanopy.agent.auto.enabled', true],
-    ['agentCanopy.agent.auto.webTools', false],
+    ['agentCanopy.agent.auto.webTools', true],
   ])('declares %s as a machine-scoped boolean defaulting to %s', (key, value) => {
     expect(properties[key]).toMatchObject({ type: 'boolean', default: value, scope: 'machine' });
   });

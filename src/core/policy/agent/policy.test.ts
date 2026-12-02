@@ -9,8 +9,9 @@ import {
   type Settings,
 } from '../../../shared';
 import type { AgentEvent } from '../../../shared';
-import type { PermissionRequest, PolicyDecision } from '../../contracts';
+import type { PermissionRequest, PolicyContext, PolicyDecision } from '../../contracts';
 import type { GrantStore } from '../grants';
+import { projectSlug } from '../readonly/claude-memory';
 import {
   makeContext,
   makeTempDir,
@@ -255,7 +256,10 @@ describe('agent policy', () => {
       ],
       ['an absolute protected path', () => join(folder, '.env.local'), '.env.local'],
     ])('%s asks, even with editApproval auto', async (_name, path, rel) => {
-      const { decide, prompts } = setup({ answer: ALLOW_ONCE });
+      const { decide, prompts } = setup({
+        answer: ALLOW_ONCE,
+        settings: { protectedEdits: 'all' },
+      });
       const value = typeof path === 'function' ? path() : path;
       expect(await decide('Edit', { file_path: value })).toEqual(allowUser);
       expect(prompts).toHaveLength(1);
@@ -264,6 +268,61 @@ describe('agent policy', () => {
         title: 'Edit a protected file',
         detail: rel,
         choices: ['allow-once', 'deny'],
+      });
+    });
+
+    describe('protectedEdits', () => {
+      it('git-env (the default): a file under .claude is an ordinary edit inside the folder', async () => {
+        const path = { file_path: '.claude/rules/x.md' };
+        const auto = setup();
+        expect(await auto.decide('Write', path)).toEqual(allowPolicy);
+        expect(auto.prompts).toEqual([]);
+
+        const ask = setup({ answer: ALLOW_ONCE, settings: { editApproval: 'ask' } });
+        expect(await ask.decide('Write', path)).toEqual(allowUser);
+        expect(ask.prompts).toHaveLength(1);
+        expect(ask.prompts[0]).toMatchObject({ category: 'edit', choices: ['allow-once', 'deny'] });
+
+        const viaAuto = setup({ answer: DENY, auto: true, settings: { editApproval: 'ask' } });
+        expect(await viaAuto.decide('Write', path)).toEqual({
+          response: { behavior: 'allow' },
+          approval: 'auto',
+        });
+        expect(viaAuto.prompts).toEqual([]);
+      });
+
+      it.each(['.git/hooks/pre-commit', '.env.local'])(
+        'git-env (the default): %s still asks, with Auto on',
+        async (path) => {
+          const { decide, prompts } = setup({ answer: DENY, auto: true });
+          await decide('Write', { file_path: path });
+          expect(prompts).toHaveLength(1);
+          expect(prompts[0]).toMatchObject({
+            category: 'protected-path',
+            title: 'Edit a protected file',
+            choices: ['allow-once', 'deny'],
+          });
+        },
+      );
+
+      it('none: .git/config is allowed with editApproval auto', async () => {
+        const { decide, prompts } = setup({ settings: { protectedEdits: 'none' } });
+        expect(await decide('Write', { file_path: '.git/config' })).toEqual(allowPolicy);
+        expect(prompts).toEqual([]);
+      });
+
+      it('none: a path with a colon in a segment still asks', async () => {
+        const { decide, prompts } = setup({
+          answer: DENY,
+          settings: { protectedEdits: 'none' },
+        });
+        await decide('Write', { file_path: 'src/a.ts:stream' });
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({
+          category: 'protected-path',
+          title: 'Edit a protected file',
+          choices: ['allow-once', 'deny'],
+        });
       });
     });
 
@@ -292,6 +351,26 @@ describe('agent policy', () => {
         detail: await expected(),
         choices: ['allow-once', 'deny'],
       });
+    });
+
+    it("an Edit of Claude Code's memory file still asks", async () => {
+      const config = join(root, 'config');
+      const memdir = join(config, 'projects', projectSlug(folder) ?? '', 'memory');
+      await writeTree(memdir, { 'MEMORY.md': '# memory' });
+      const saved = process.env['CLAUDE_CONFIG_DIR'];
+      process.env['CLAUDE_CONFIG_DIR'] = config;
+      try {
+        const { decide, prompts } = setup({ answer: DENY });
+        await decide('Edit', { file_path: join(memdir, 'MEMORY.md') });
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({
+          category: 'outside-workspace',
+          title: 'Edit a file outside the workspace',
+        });
+      } finally {
+        if (saved === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+        else process.env['CLAUDE_CONFIG_DIR'] = saved;
+      }
     });
 
     it('a symlink inside that points back inside is judged by where it leads', async () => {
@@ -558,6 +637,249 @@ describe('agent policy', () => {
           expect(prompts).toEqual([]);
         }
       }
+    });
+  });
+
+  describe('read-only commands', () => {
+    let restoreHome: () => void;
+    let restorePath: () => void;
+    let hooked: { cwd: string };
+
+    beforeEach(async () => {
+      await writeTree(folder, { '.git/HEAD': 'ref: refs/heads/main\n' });
+      await fs.mkdir(join(folder, '.git', 'objects'), { recursive: true });
+      await fs.mkdir(join(folder, '.git', 'refs'), { recursive: true });
+      const bin = join(root, 'bin');
+      await fs.mkdir(bin, { recursive: true });
+      // A home of its own, so that what is sensitive is under the test's control: the temporary
+      // folder lies under the real home, whose credential locations must not be in play (and, before
+      // Phase 18, on Windows the temporary folder itself was sensitive, so every command was refused
+      // as `sensitive-folder`).
+      const home = join(root, 'home');
+      await fs.mkdir(home, { recursive: true });
+      restoreHome = useHome(home);
+      // The check reads PATH. On Windows the variable may be spelled `Path`: keep every spelling.
+      const saved = Object.entries(process.env).filter(([name]) => /^path$/i.test(name));
+      for (const [name] of saved) delete process.env[name];
+      process.env['PATH'] = bin;
+      restorePath = () => {
+        delete process.env['PATH'];
+        for (const [name, value] of saved) {
+          if (value !== undefined) process.env[name] = value;
+        }
+      };
+      hooked = { cwd: folder };
+    });
+    afterEach(() => {
+      restorePath();
+      restoreHome();
+    });
+
+    function bashRequest(input: unknown, hook?: PermissionRequest['hook']): PermissionRequest {
+      return { ...request('Bash', input), ...(hook !== undefined ? { hook } : {}) };
+    }
+
+    async function allowed(input: unknown, hook?: PermissionRequest['hook']) {
+      const { policy, ask, prompts } = setup({ answer: DENY });
+      const decision = await policy.decide(bashRequest(input, hook), ask.context);
+      expect(prompts).toEqual([]);
+      return decision;
+    }
+
+    async function expectAsks(
+      input: unknown,
+      hook?: PermissionRequest['hook'],
+      options: Parameters<typeof setup>[0] = {},
+    ) {
+      const { policy, ask, prompts } = setup({ answer: DENY, ...options });
+      const decision = await policy.decide(bashRequest(input, hook), ask.context);
+      expect(prompts).toHaveLength(1);
+      expect(decision.response.behavior).toBe('deny');
+    }
+
+    it.each(['git status --short', 'ls src', 'cat src/a.ts | head -5'])(
+      '%s with the hook of the same call is allowed by the policy',
+      async (command) => {
+        expect(await allowed({ command }, hooked)).toEqual(allowPolicy);
+      },
+    );
+
+    it('is allowed when the hook spells the drive letter of the folder in the other case', async () => {
+      if (process.platform !== 'win32') return;
+      const swapped = folder.replace(/^[A-Za-z]/, (letter) =>
+        letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase(),
+      );
+      expect(swapped).not.toBe(folder);
+      expect(await allowed({ command: 'ls src' }, { cwd: swapped })).toEqual(allowPolicy);
+    });
+
+    it('asks without a hook', async () => {
+      await expectAsks({ command: 'ls src' });
+    });
+
+    it('asks for a call of a subagent', async () => {
+      await expectAsks({ command: 'ls src' }, { cwd: folder, agentId: 'a1' });
+    });
+
+    it('asks when the hook reports a directory outside the folder', async () => {
+      await expectAsks({ command: 'ls src' }, { cwd: outside });
+    });
+
+    it('asks when the hook reports a subfolder of the folder', async () => {
+      await expectAsks({ command: 'ls' }, { cwd: join(folder, 'src') });
+    });
+
+    it('asks when the hook has no directory', async () => {
+      await expectAsks({ command: 'ls src' }, {});
+    });
+
+    it('asks when the hook directory is relative', async () => {
+      await expectAsks({ command: 'ls src' }, { cwd: 'relative' });
+    });
+
+    it.each(['\\\\server\\share\\folder', '//server/share/folder'])(
+      'asks, without resolving it, when the hook directory is a network path: %s',
+      async (cwd) => {
+        await expectAsks({ command: 'ls src' }, { cwd });
+      },
+    );
+
+    it('asks with alwaysAskCommands on', async () => {
+      await expectAsks({ command: 'ls src' }, hooked, { settings: { alwaysAskCommands: true } });
+    });
+
+    it('asks when alwaysAskCommands turns on while the command is checked', async () => {
+      const { policy, ask, prompts } = setup({ answer: DENY });
+      let reads = 0;
+      const context: PolicyContext = {
+        ...ask.context,
+        // false on the first read, true on every later one: the read after the awaits sees true.
+        get settings(): Settings {
+          reads += 1;
+          return { ...DEFAULT_SETTINGS, alwaysAskCommands: reads > 1 };
+        },
+      };
+      const decision = await policy.decide(bashRequest({ command: 'ls src' }, hooked), context);
+      expect(reads).toBeGreaterThan(1);
+      expect(prompts).toHaveLength(1);
+      expect(decision.response.behavior).toBe('deny');
+    });
+
+    it('asks when the project settings used go beyond the safe set', async () => {
+      const { policy, ask, prompts } = setup({ answer: DENY });
+      const context: PolicyContext = {
+        ...ask.context,
+        projectConfig: { settings: 'use', mcp: 'use', settingsBeyondSafeSet: true },
+      };
+      const decision = await policy.decide(bashRequest({ command: 'ls src' }, hooked), context);
+      expect(prompts).toHaveLength(1);
+      expect(decision.response.behavior).toBe('deny');
+    });
+
+    it('is allowed when the project settings used stay within the safe set', async () => {
+      const { policy, ask, prompts } = setup({ answer: DENY });
+      const context: PolicyContext = {
+        ...ask.context,
+        projectConfig: { settings: 'use', mcp: 'use', settingsBeyondSafeSet: false },
+      };
+      expect(await policy.decide(bashRequest({ command: 'ls src' }, hooked), context)).toEqual(
+        allowPolicy,
+      );
+      expect(prompts).toEqual([]);
+    });
+
+    it('asks when the input has a key the policy does not know', async () => {
+      await expectAsks({ command: 'ls', foo: 1 }, hooked);
+    });
+
+    it('asks when the input has a field of the wrong type', async () => {
+      await expectAsks({ command: 'ls', timeout: '5' }, hooked);
+      await expectAsks({ command: 'ls', description: 5 }, hooked);
+    });
+
+    it('asks for a command that runs in the background', async () => {
+      await expectAsks({ command: 'ls', run_in_background: true }, hooked);
+    });
+
+    it('is still allowed with the flags off, a description and a timeout', async () => {
+      expect(await allowed({ command: 'ls', run_in_background: false }, hooked)).toEqual(
+        allowPolicy,
+      );
+      expect(
+        await allowed(
+          {
+            command: 'ls src',
+            description: 'List',
+            timeout: 5000,
+            run_in_background: false,
+            dangerouslyDisableSandbox: false,
+          },
+          hooked,
+        ),
+      ).toEqual(allowPolicy);
+    });
+
+    it('asks for a read outside the folder', async () => {
+      await expectAsks({ command: 'cat ../outside/x' }, hooked);
+    });
+
+    it('asks for a command that is not read-only', async () => {
+      await expectAsks({ command: 'npm test' }, hooked);
+    });
+
+    it('logs the reason of a refusal but never the command', async () => {
+      const entries: { message: string; context: unknown }[] = [];
+      const policy = createAgentPolicy({
+        rules: fakeRules().store,
+        logger: {
+          debug: (message, context) => void entries.push({ message, context }),
+          info: () => undefined,
+          warn: () => undefined,
+          error: () => undefined,
+        },
+      });
+      const ask = makeContext({ folderPath: folder, answer: DENY, mode: 'agent' });
+      await policy.decide(
+        bashRequest({ command: 'npm run secret-token-xyz' }, hooked),
+        ask.context,
+      );
+      expect(entries).toHaveLength(1);
+      expect(entries[0]?.message).toBe('A command was not treated as read-only.');
+      expect(JSON.stringify(entries)).not.toContain('secret-token-xyz');
+    });
+
+    it('a saved rule still wins and gives the approval of the user', async () => {
+      const { policy, ask, prompts } = setup({
+        answer: DENY,
+        rules: fakeRules({ 'folder-1': ['Bash(git status)'] }),
+      });
+      expect(
+        await policy.decide(bashRequest({ command: 'git status' }, hooked), ask.context),
+      ).toEqual(allowUser);
+      expect(prompts).toEqual([]);
+    });
+
+    it('Auto still gives the approval of Auto', async () => {
+      const { policy, ask, prompts } = setup({ answer: DENY, auto: true });
+      expect(await policy.decide(bashRequest({ command: 'ls src' }, hooked), ask.context)).toEqual({
+        response: { behavior: 'allow' },
+        approval: 'auto',
+      });
+      expect(prompts).toEqual([]);
+    });
+
+    it('a command that asks to leave the sandbox still asks', async () => {
+      await expectAsks({ command: 'ls src', dangerouslyDisableSandbox: true }, hooked);
+    });
+
+    it('PowerShell still asks', async () => {
+      const { policy, ask, prompts } = setup({ answer: DENY });
+      const decision = await policy.decide(
+        { ...request('PowerShell', { command: 'ls' }), hook: hooked },
+        ask.context,
+      );
+      expect(prompts).toHaveLength(1);
+      expect(decision.response.behavior).toBe('deny');
     });
   });
 
@@ -914,6 +1236,18 @@ describe('agent policy', () => {
         settings: { agentAutoWebTools: true },
         expected: 'auto',
       },
+      {
+        name: 'WebFetch with the default settings',
+        tool: 'WebFetch',
+        input: () => ({ url: 'https://example.com' }),
+        expected: 'auto',
+      },
+      {
+        name: 'WebSearch with the default settings',
+        tool: 'WebSearch',
+        input: () => ({ query: 'q' }),
+        expected: 'auto',
+      },
       // R4: what Auto never approves.
       {
         name: 'a Bash command with alwaysAskCommands',
@@ -946,13 +1280,14 @@ describe('agent policy', () => {
         name: 'an edit on a protected path',
         tool: 'Edit',
         input: (d) => ({ file_path: join(d.folder, '.vscode/settings.json') }),
+        settings: { protectedEdits: 'all' },
         expected: 'asks',
       },
       {
         name: 'an edit on a protected path with editApproval ask',
         tool: 'Write',
         input: (d) => ({ file_path: join(d.folder, '.env') }),
-        settings: { editApproval: 'ask' },
+        settings: { editApproval: 'ask', protectedEdits: 'all' },
         expected: 'asks',
       },
       {
@@ -971,12 +1306,14 @@ describe('agent policy', () => {
         name: 'WebFetch without the web setting',
         tool: 'WebFetch',
         input: () => ({ url: 'https://example.com' }),
+        settings: { agentAutoWebTools: false },
         expected: 'asks',
       },
       {
         name: 'WebSearch without the web setting',
         tool: 'WebSearch',
         input: () => ({ query: 'q' }),
+        settings: { agentAutoWebTools: false },
         expected: 'asks',
       },
       { name: 'an MCP tool', tool: 'mcp__x__y', input: () => ({}), expected: 'asks' },
@@ -1183,8 +1520,9 @@ describe('agent policy with saved permissions', () => {
   let restoreHome: () => void;
   let grants: GrantStore;
 
-  // The temporary directories lie under the real home (under AppData on Windows, which is
-  // sensitive), so these tests run with a home directory of their own.
+  // These tests run with a home directory of their own, so that what is sensitive is under their
+  // control: the temporary directories lie under the real home, whose credential locations must not
+  // be in play (and, before Phase 18, on Windows the temporary directory itself was sensitive).
   beforeEach(async () => {
     root = await makeTempDir('agent-saved');
     folder = join(root, 'folder');
@@ -1276,17 +1614,261 @@ describe('agent policy with saved permissions', () => {
       }
     });
 
-    it('edits outside the folder and protected files still ask, with the switch on', async () => {
+    it('a read switch and a saved read directory do not cover an edit, and protected files in the folder still ask', async () => {
       await grants.setSwitch(KEY, 'read-outside', true);
       await grants.add(KEY, { kind: 'read-directory', path: outside });
-      const { decide, prompts } = setup({ answer: DENY });
-      await decide('Write', { file_path: join(outside, 'x.txt') });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'all' } });
+      expect((await decide('Write', { file_path: join(outside, 'x.txt') })).response.behavior).toBe(
+        'deny',
+      );
       await decide('Edit', { file_path: '.env' });
       expect(prompts.map((p) => (p as { category: string }).category)).toEqual([
         'outside-workspace',
         'protected-path',
       ]);
-      for (const prompt of prompts) expect(prompt).toMatchObject({ choices: ONCE_DENY });
+      // The outside edit offers a directory to edit in; the protected file offers nothing.
+      expect(prompts[0]).toMatchObject({
+        choices: ONCE_ALWAYS_DENY,
+        alwaysRule: { kind: 'edit-directory', rule: outside, runsProjectCode: false },
+      });
+      expect(prompts[1]).toMatchObject({ choices: ONCE_DENY });
+      expect(prompts[1]).not.toHaveProperty('alwaysRule');
+    });
+
+    it('a directory saved for edits allows reads and searches below it', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY });
+      expect(await decide('Read', { file_path: join(outside, 'secret.txt') })).toEqual(allowUser);
+      expect(await decide('Grep', { pattern: 'x', path: outside })).toEqual(allowUser);
+      expect(await decide('Glob', { pattern: `${outside}/*.txt` })).toEqual(allowUser);
+      expect(prompts).toEqual([]);
+    });
+  });
+
+  describe('edits outside the folder', () => {
+    let other: string;
+    beforeEach(async () => {
+      other = join(root, 'other');
+      await writeTree(outside, { 'sub/deep/b.txt': 'b', '.git/config': 'c' });
+      await writeTree(other, { 'x.txt': 'x' });
+      await fs.symlink(other, join(outside, 'link-other'));
+    });
+
+    it.each([
+      ['Write', 'file_path'],
+      ['Edit', 'file_path'],
+      ['NotebookEdit', 'notebook_path'],
+    ])(
+      '%s offers always for the directory of the file, and saves it on always',
+      async (tool, key) => {
+        const { decide, prompts } = setup({ answer: ALLOW_ALWAYS });
+        const input = (path: string) => ({ [key]: path });
+        expect(await decide(tool, input(join(outside, 'secret.txt')))).toEqual(allowUser);
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({
+          category: 'outside-workspace',
+          title: 'Edit a file outside the workspace',
+          detail: join(outside, 'secret.txt'),
+          choices: ONCE_ALWAYS_DENY,
+          alwaysRule: { kind: 'edit-directory', rule: outside, runsProjectCode: false },
+        });
+        expect(grants.get(KEY).grants).toEqual([{ kind: 'edit-directory', path: outside }]);
+
+        // Another file in it, a new file, and a file in a subdirectory pass without a prompt.
+        for (const path of [
+          join(outside, 'other.txt'),
+          join(outside, 'sub', 'deep', 'b.txt'),
+          join(outside, 'sub', 'not', 'yet.txt'),
+        ]) {
+          expect(await decide(tool, input(path))).toEqual(allowUser);
+        }
+        expect(prompts).toHaveLength(1);
+
+        // A sibling directory asks, and offers its own directory.
+        expect((await decide(tool, input(join(other, 'x.txt')))).response.behavior).toBe('allow');
+        expect(prompts).toHaveLength(2);
+        expect(prompts[1]).toMatchObject({ alwaysRule: { kind: 'edit-directory', rule: other } });
+      },
+    );
+
+    it.runIf(process.platform === 'win32')(
+      'an edit in the temp folder of Windows is an ordinary edit outside the folder',
+      async () => {
+        const work = join(home, 'AppData', 'Local', 'Temp', 'work');
+        await fs.mkdir(work, { recursive: true });
+        const file = join(work, 'out.txt');
+
+        for (const tool of ['Write', 'Edit']) {
+          const { decide, prompts } = setup({ answer: DENY });
+          await decide(tool, { file_path: file });
+          expect(prompts).toHaveLength(1);
+          expect(prompts[0]).toMatchObject({
+            category: 'outside-workspace',
+            choices: ONCE_ALWAYS_DENY,
+            alwaysRule: { kind: 'edit-directory', rule: work },
+          });
+        }
+
+        await grants.add(KEY, { kind: 'edit-directory', path: work });
+        for (const tool of ['Write', 'Edit']) {
+          const { decide, prompts } = setup({ answer: DENY });
+          expect(await decide(tool, { file_path: file })).toEqual(allowUser);
+          expect(prompts).toEqual([]);
+        }
+
+        // A protected file in the saved folder still asks, without an offer to save. Outside the
+        // folder the prompt is the one for a file outside the workspace.
+        const { decide, prompts } = setup({ answer: DENY });
+        await decide('Edit', { file_path: join(work, '.env') });
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({ category: 'outside-workspace', choices: ONCE_DENY });
+        expect(prompts[0]).not.toHaveProperty('alwaysRule');
+      },
+    );
+
+    it('a directory that is saved ends the prompt, and removing it asks again', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY });
+      expect(await decide('Write', { file_path: join(outside, 'sub', 'a.txt') })).toEqual(
+        allowUser,
+      );
+      expect(await decide('Write', { file_path: `${outside}-evil/a.txt` })).toMatchObject({
+        response: { behavior: 'deny' },
+      });
+      expect(prompts).toHaveLength(1);
+      await grants.remove(KEY, { kind: 'edit-directory', path: outside });
+      await decide('Write', { file_path: join(outside, 'sub', 'a.txt') });
+      expect(prompts).toHaveLength(2);
+      expect(prompts[1]).toMatchObject({ choices: ONCE_ALWAYS_DENY });
+    });
+
+    it('a directory saved for another folder does not count, and allow once saves nothing', async () => {
+      await grants.add('folder-2' as FolderKey, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: ALLOW_ONCE });
+      expect(await decide('Write', { file_path: join(outside, 'a.txt') })).toEqual(allowUser);
+      expect(await decide('Write', { file_path: join(outside, 'a.txt') })).toEqual(allowUser);
+      expect(prompts).toHaveLength(2);
+      expect(grants.get(KEY).grants).toEqual([]);
+    });
+
+    it('Auto does not approve an edit outside the folder that is not saved', async () => {
+      const { decide, prompts } = setup({ answer: DENY, auto: true });
+      expect((await decide('Write', { file_path: join(outside, 'a.txt') })).response.behavior).toBe(
+        'deny',
+      );
+      expect(prompts).toHaveLength(1);
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      expect(await decide('Write', { file_path: join(outside, 'a.txt') })).toEqual(allowUser);
+      expect(prompts).toHaveLength(1);
+    });
+
+    it.each([
+      ['a .git directory', ['.git', 'config']],
+      ['a .env file', ['.env']],
+      ['a .env.local file', ['.env.local']],
+      ['a .vscode directory', ['.vscode', 'tasks.json']],
+      ['a file below a protected directory', ['sub', '.claude', 'x', 'a.md']],
+    ])('%s asks with once and deny and offers no always', async (_name, parts) => {
+      const path = join(outside, ...parts);
+      const { decide, prompts } = setup({ answer: ALLOW_ALWAYS });
+      const decision = await decide('Write', { file_path: path });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({ category: 'outside-workspace', choices: ONCE_DENY });
+      expect(prompts[0]).not.toHaveProperty('alwaysRule');
+      // An answer to an always that was not offered is denied, and nothing is saved.
+      expect(decision).toEqual(deny('That answer was not one the prompt offered.'));
+      expect(grants.get(KEY).grants).toEqual([]);
+    });
+
+    it('a protected file asks although the directory or an ancestor is saved for edits', async () => {
+      const saved = [outside, join(outside, '.git'), join(outside, 'sub', '.claude')];
+      for (const path of saved) await grants.add(KEY, { kind: 'edit-directory', path });
+      const files = [
+        join(outside, '.git', 'config'),
+        join(outside, '.env'),
+        join(outside, '.vscode', 'tasks.json'),
+        join(outside, 'sub', '.claude', 'settings.json'),
+      ];
+      const { decide, prompts } = setup({ answer: DENY });
+      for (const file of files) {
+        expect((await decide('Write', { file_path: file })).response.behavior).toBe('deny');
+      }
+      expect(prompts).toHaveLength(files.length);
+      for (const prompt of prompts) {
+        expect(prompt).toMatchObject({ choices: ONCE_DENY });
+        expect(prompt).not.toHaveProperty('alwaysRule');
+      }
+      // A plain file of the same directory is still covered.
+      expect(await decide('Write', { file_path: join(outside, 'a.txt') })).toEqual(allowUser);
+      expect(prompts).toHaveLength(files.length);
+    });
+
+    it('a sensitive location asks with once and deny and offers no always, whatever is saved', async () => {
+      const files = [join(home, '.ssh', 'id'), join(storage, 'permissions', 'k.json')];
+      // Directories that could not be saved through the host, written to the store by hand.
+      for (const path of [home, join(home, '.ssh'), join(root, 'ext'), storage]) {
+        await grants.add(KEY, { kind: 'edit-directory', path });
+      }
+      for (const file of files) {
+        const { decide, prompts } = setup({ answer: ALLOW_ALWAYS });
+        const decision = await decide('Write', { file_path: file });
+        expect(prompts).toHaveLength(1);
+        expect(prompts[0]).toMatchObject({ choices: ONCE_DENY });
+        expect(prompts[0]).not.toHaveProperty('alwaysRule');
+        expect(decision).toEqual(deny('That answer was not one the prompt offered.'));
+      }
+    });
+
+    it('a directory that is too broad to save is not offered and covers nothing', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: root });
+      const { decide, prompts } = setup({ answer: ALLOW_ALWAYS });
+      // The directory of this file is the parent of the storage's parent: too broad.
+      const decision = await decide('Write', { file_path: join(root, 'a.txt') });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({ choices: ONCE_DENY });
+      expect(prompts[0]).not.toHaveProperty('alwaysRule');
+      expect(decision.response.behavior).toBe('deny');
+      // The saved root covers nothing below it either.
+      await decide('Write', { file_path: join(outside, 'a.txt') });
+      expect(prompts).toHaveLength(2);
+    });
+
+    it('a symlink inside a saved directory that points out of it asks, for the real directory', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY });
+      const decision = await decide('Write', { file_path: join(outside, 'link-other', 'x.txt') });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({
+        detail: join(other, 'x.txt'),
+        alwaysRule: { kind: 'edit-directory', rule: other },
+      });
+      expect(decision.response.behavior).toBe('deny');
+    });
+
+    it('a failed save is logged and the edit still goes ahead', async () => {
+      const { logger, warnings } = recordingLogger();
+      const failing: GrantStore = { ...grants, add: () => Promise.reject(new Error('full')) };
+      const { decide, prompts } = setup({ answer: ALLOW_ALWAYS, grants: failing, logger });
+      expect(await decide('Write', { file_path: join(outside, 'a.txt') })).toEqual(allowUser);
+      expect(warnings).toHaveLength(1);
+      await decide('Write', { file_path: join(outside, 'a.txt') });
+      expect(prompts).toHaveLength(2);
+    });
+
+    it('the order is kept: a protected file inside the folder still asks, a saved directory does not matter', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'all' } });
+      await decide('Edit', { file_path: '.env' });
+      expect(prompts[0]).toMatchObject({ category: 'protected-path', choices: ONCE_DENY });
+    });
+
+    it('protectedEdits none: a protected file in a directory saved for edits still asks, as the full list applies outside the folder', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: DENY, settings: { protectedEdits: 'none' } });
+      await decide('Write', { file_path: join(outside, '.claude', 'rules', 'x.md') });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({ category: 'outside-workspace', choices: ONCE_DENY });
+      expect(prompts[0]).not.toHaveProperty('alwaysRule');
     });
   });
 
@@ -1496,6 +2078,16 @@ describe('agent policy with saved permissions', () => {
         expect(prompt).toMatchObject({ choices: ONCE_DENY });
         expect(prompt).not.toHaveProperty('alwaysRule');
       }
+    });
+
+    it('an edit outside the folder asks with once and deny, whatever is in the store', async () => {
+      await grants.add(KEY, { kind: 'edit-directory', path: outside });
+      const { decide, prompts } = setup({ answer: ALLOW_ALWAYS, grants: null });
+      const decision = await decide('Write', { file_path: join(outside, 'a.txt') });
+      expect(decision).toEqual(deny('That answer was not one the prompt offered.'));
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toMatchObject({ category: 'outside-workspace', choices: ONCE_DENY });
+      expect(prompts[0]).not.toHaveProperty('alwaysRule');
     });
   });
 });

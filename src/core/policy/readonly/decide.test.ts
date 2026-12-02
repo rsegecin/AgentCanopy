@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FolderKey, PromptAnswer, Settings } from '../../../shared';
 import type { PermissionRequest, PolicyContext, PolicyDecision } from '../../contracts';
 import type { GrantStore } from '../grants';
+import { projectSlug } from './claude-memory';
 import { createReadOnlyPolicy, escapeForDisplay } from './index';
 import {
   makeContext,
@@ -130,7 +131,7 @@ describe('decide: read tools', () => {
       [
         'a sibling with the folder name as a prefix',
         () => `${folder}-evil/x`,
-        () => `${folder}-evil/x`,
+        () => join(`${folder}-evil`, 'x'),
       ],
       [
         'a symlink inside pointing out',
@@ -251,8 +252,16 @@ describe('decide: read tools', () => {
       }
     });
 
-    it.each([
-      ['/etc/*', async () => `${await fs.realpath('/etc')}/*`],
+    it.each<[string, string | (() => string | Promise<string>)]>([
+      // There is no /etc on Windows.
+      ...(process.platform === 'win32'
+        ? []
+        : [
+            ['/etc/*', async () => `${await fs.realpath('/etc')}/*`] as [
+              string,
+              () => Promise<string>,
+            ],
+          ]),
       ['/*', '/*'],
       ['../../**/*', () => `${join(folder, '..', '..')}/**/*`],
       ['src/../../x/*', () => `${join(root, 'x')}/*`],
@@ -379,7 +388,8 @@ describe('decide: read tools', () => {
   describe('the prompt fields', () => {
     it('escapes the detail and offers only allow-once and deny', async () => {
       const name = 'bad‮gnp.txt\nsecond line';
-      await fs.writeFile(join(outside, name), 'x');
+      // Windows cannot name a file with a line break; the file need not exist to ask.
+      if (process.platform !== 'win32') await fs.writeFile(join(outside, name), 'x');
       const { prompts } = await run('Read', { file_path: join(outside, name) }, DENY);
       expect(prompts).toHaveLength(1);
       const prompt = prompts[0];
@@ -495,8 +505,9 @@ describe('decide: saved permissions for reads', () => {
   let restoreHome: () => void;
   let grants: GrantStore;
 
-  // The temporary directories lie under the real home (under AppData on Windows, which is
-  // sensitive), so these tests run with a home directory of their own.
+  // These tests run with a home directory of their own, so that what is sensitive is under their
+  // control: the temporary directories lie under the real home, whose credential locations must not
+  // be in play (and, before Phase 18, on Windows the temporary directory itself was sensitive).
   beforeEach(async () => {
     root = await makeTempDir('readonly-saved');
     folder = join(root, 'folder');
@@ -638,6 +649,32 @@ describe('decide: saved permissions for reads', () => {
     }
   });
 
+  it('a directory saved for edits allows reads and searches below it and asks for a sibling', async () => {
+    await grants.add(FOLDER_KEY, { kind: 'edit-directory', path: outside });
+    for (const [tool, input] of [
+      ['Read', { file_path: join(outside, 'secret.txt') }],
+      ['Read', { file_path: join(outside, 'dir', 'inner.txt') }],
+      ['Grep', { pattern: 'x', path: outside }],
+      ['Glob', { path: outside, pattern: 'dir/**/*.txt' }],
+      ['Glob', { pattern: `${fwd(outside)}/*.txt` }],
+    ] as const) {
+      const { decision, prompts } = await run(tool, { ...input }, DENY);
+      expect(decision).toEqual(allow('user'));
+      expect(prompts).toEqual([]);
+    }
+    for (const path of [join(other, 'x.txt'), `${outside}-evil/x`, root]) {
+      const { prompts } = await run('Read', { file_path: path }, DENY);
+      expect(prompts).toHaveLength(1);
+    }
+    // A read still offers a directory to read from, whatever is saved.
+    const sibling = await run('Read', { file_path: join(other, 'x.txt') }, DENY);
+    expect(sibling.prompts[0]).toMatchObject({
+      alwaysRule: { kind: 'read-directory', rule: other },
+    });
+    const grep = await run('Grep', { pattern: 'x', path: other }, DENY);
+    expect(grep.prompts).toHaveLength(1);
+  });
+
   it('a symlink inside a saved directory that points out of it asks', async () => {
     await grants.add(FOLDER_KEY, { kind: 'read-directory', path: outside });
     const { prompts, decision } = await run(
@@ -668,6 +705,51 @@ describe('decide: saved permissions for reads', () => {
     const grep = await run('Grep', { pattern: 'x', path: outside, glob: `${fwd(other)}/*` }, DENY);
     expect(grep.prompts).toHaveLength(1);
   });
+
+  it.runIf(process.platform === 'win32')(
+    'the temp folder of Windows is an ordinary place to read from, the rest of AppData is not',
+    async () => {
+      const work = join(home, 'AppData', 'Local', 'Temp', 'work');
+      const roaming = join(home, 'AppData', 'Roaming');
+      await writeTree(work, { 'a.txt': 'a' });
+      await writeTree(roaming, { 'b.txt': 'b' });
+      const file = join(work, 'a.txt');
+
+      // Nothing saved: asks, and offers to save the folder.
+      const asked = await run('Read', { file_path: file }, DENY);
+      expect(asked.prompts).toHaveLength(1);
+      expect(asked.prompts[0]).toMatchObject({
+        category: 'read-outside',
+        choices: ONCE_ALWAYS_DENY,
+        alwaysRule: { kind: 'read-directory', rule: work },
+      });
+
+      // The folder saved: no prompt.
+      await grants.add(FOLDER_KEY, { kind: 'read-directory', path: work });
+      const saved = await run('Read', { file_path: file }, DENY);
+      expect(saved.decision).toEqual(allow('user'));
+      expect(saved.prompts).toEqual([]);
+      await grants.remove(FOLDER_KEY, { kind: 'read-directory', path: work });
+
+      // The temp folder itself saved: no prompt either.
+      const temp = join(home, 'AppData', 'Local', 'Temp');
+      await grants.add(FOLDER_KEY, { kind: 'read-directory', path: temp });
+      const savedTemp = await run('Read', { file_path: file }, DENY);
+      expect(savedTemp.decision).toEqual(allow('user'));
+      expect(savedTemp.prompts).toEqual([]);
+      await grants.remove(FOLDER_KEY, { kind: 'read-directory', path: temp });
+
+      // Only the switch: no prompt for the temp folder, a prompt for the rest of AppData.
+      await grants.setSwitch(FOLDER_KEY, 'read-outside', true);
+      const switched = await run('Read', { file_path: file }, DENY);
+      expect(switched.decision).toEqual(allow('user'));
+      expect(switched.prompts).toEqual([]);
+      const refused = await run('Read', { file_path: join(roaming, 'b.txt') }, DENY);
+      expect(refused.prompts).toHaveLength(1);
+      expect(refused.prompts[0]).toMatchObject({ choices: ONCE_DENY });
+      expect(refused.prompts[0]).not.toHaveProperty('alwaysRule');
+    },
+  );
 
   describe('what is sensitive always asks', () => {
     beforeEach(async () => {
@@ -1345,4 +1427,151 @@ describe('decide: paths the host cannot judge', () => {
       expect(decision.response.behavior).toBe('deny');
     },
   );
+});
+
+describe('decide: Claude Code memory directory', () => {
+  let root: string;
+  let folder: string;
+  let config: string;
+  let home: string;
+  let slug: string;
+  let memdir: string;
+  let restoreHome: () => void;
+  let savedConfigDir: string | undefined;
+
+  beforeEach(async () => {
+    root = await makeTempDir('readonly-memory');
+    folder = join(root, 'folder');
+    config = join(root, 'config');
+    home = join(root, 'home');
+    await writeTree(folder, { 'src/a.ts': 'a' });
+    await fs.mkdir(home, { recursive: true });
+    slug = projectSlug(folder) ?? '';
+    memdir = join(config, 'projects', slug, 'memory');
+    await writeTree(memdir, { 'MEMORY.md': '# memory', 'note.md': 'note' });
+    await writeTree(config, {
+      '.credentials.json': 'secret',
+      [`projects/${slug}/session.jsonl`]: 's',
+      'projects/other-project/memory/x.md': 'x',
+    });
+    savedConfigDir = process.env['CLAUDE_CONFIG_DIR'];
+    process.env['CLAUDE_CONFIG_DIR'] = config;
+    restoreHome = useHome(home);
+  });
+  afterEach(async () => {
+    restoreHome();
+    if (savedConfigDir === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = savedConfigDir;
+    await removeDir(root);
+  });
+
+  async function run(
+    toolName: string,
+    input: Record<string, unknown>,
+    mode: 'ask' | 'plan' = 'ask',
+  ): Promise<{ decision: PolicyDecision; prompts: ReturnType<typeof makeContext>['prompts'] }> {
+    const { context, prompts } = makeContext({ folderPath: folder, answer: DENY, mode });
+    return { decision: await policy.decide(request(toolName, input), context), prompts };
+  }
+
+  async function expectAllowed(toolName: string, input: Record<string, unknown>) {
+    const { decision, prompts } = await run(toolName, input);
+    expect(decision).toEqual(allow('policy'));
+    expect(prompts).toEqual([]);
+  }
+
+  async function expectAsks(toolName: string, input: Record<string, unknown>) {
+    const { decision, prompts } = await run(toolName, input);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatchObject({ category: 'read-outside' });
+    expect(decision.response.behavior).toBe('deny');
+  }
+
+  describe('reads and searches pass without asking', () => {
+    it('Read of a memory file', async () => {
+      await expectAllowed('Read', { file_path: join(memdir, 'MEMORY.md') });
+    });
+
+    it('Grep with the memory directory as its path', async () => {
+      await expectAllowed('Grep', { path: memdir, pattern: 'note' });
+    });
+
+    it('Glob of the memory files', async () => {
+      await expectAllowed('Glob', { pattern: `${memdir}/*.md` });
+    });
+
+    it.each(['ask', 'plan'] as const)('Read in %s mode', async (mode) => {
+      const { decision, prompts } = await run('Read', { file_path: join(memdir, 'note.md') }, mode);
+      expect(decision).toEqual(allow('policy'));
+      expect(prompts).toEqual([]);
+    });
+
+    it('Read of a memory file that does not exist yet', async () => {
+      await expectAllowed('Read', { file_path: join(memdir, 'new.md') });
+    });
+
+    it('is spelled with another case of the drive letter on Windows', async () => {
+      if (process.platform !== 'win32') return;
+      const swapped = memdir.replace(/^[A-Za-z]/, (letter) =>
+        letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase(),
+      );
+      await expectAllowed('Read', { file_path: join(swapped, 'MEMORY.md') });
+    });
+  });
+
+  describe('everything else still asks', () => {
+    it("a file in another project's memory directory", async () => {
+      await expectAsks('Read', {
+        file_path: join(config, 'projects', 'other-project', 'memory', 'x.md'),
+      });
+    });
+
+    it('a file of this project that is outside memory', async () => {
+      await expectAsks('Read', { file_path: join(config, 'projects', slug, 'session.jsonl') });
+    });
+
+    it('the credentials file next to it', async () => {
+      await expectAsks('Read', { file_path: join(config, '.credentials.json') });
+    });
+
+    it('a symlink in memory that points to the credentials file', async () => {
+      await fs.symlink(join(config, '.credentials.json'), join(memdir, 'link.md'), 'file');
+      await expectAsks('Read', { file_path: join(memdir, 'link.md') });
+    });
+
+    it('a memory directory that is itself a link', async () => {
+      const elsewhere = join(root, 'elsewhere');
+      await writeTree(elsewhere, { 'f.md': 'f' });
+      await fs.rm(memdir, { recursive: true });
+      await fs.symlink(elsewhere, memdir, process.platform === 'win32' ? 'junction' : 'dir');
+      await expectAsks('Read', { file_path: join(memdir, 'f.md') });
+    });
+
+    it('a glob that climbs out of the memory directory', async () => {
+      await expectAsks('Glob', { pattern: `${memdir}/*/../../x` });
+    });
+
+    it('a glob with an alternative that starts somewhere else', async () => {
+      await expectAsks('Glob', { pattern: `${memdir}/{a.md,${config}/*}` });
+    });
+
+    it('a folder with no memory directory', async () => {
+      await fs.rm(memdir, { recursive: true });
+      await expectAsks('Read', { file_path: join(memdir, 'MEMORY.md') });
+    });
+
+    it('the home folder when CLAUDE_CONFIG_DIR points elsewhere', async () => {
+      await writeTree(join(home, '.claude', 'projects', slug, 'memory'), { 'x.md': 'x' });
+      await expectAsks('Read', {
+        file_path: join(home, '.claude', 'projects', slug, 'memory', 'x.md'),
+      });
+    });
+  });
+
+  it('uses the .claude folder in the home folder when CLAUDE_CONFIG_DIR is not set', async () => {
+    delete process.env['CLAUDE_CONFIG_DIR'];
+    const homeMemory = join(home, '.claude', 'projects', slug, 'memory');
+    await writeTree(homeMemory, { 'note.md': 'note' });
+    await expectAllowed('Read', { file_path: join(homeMemory, 'note.md') });
+  });
 });

@@ -16,6 +16,7 @@ import {
   RawApiRetrySchema,
   RawAssistantSchema,
   RawBaseSchema,
+  RawCompactBoundarySchema,
   RawContentDeltaSchema,
   RawHookSchema,
   RawInitSchema,
@@ -82,6 +83,8 @@ export function createClaudeEventMapper(options: ClaudeEventMapperOptions): Clau
   let initModel: string | undefined;
   let contextTokens: number | undefined;
   const reportedUnknown = new Set<string>();
+  // Claude Code repeats an assistant message once per content block, with the same usage.
+  const countedMessages = new Set<string>();
 
   function unknownOnce(kind: string): AgentEvent[] {
     const rawType = safeKind(kind);
@@ -179,8 +182,26 @@ export function createClaudeEventMapper(options: ClaudeEventMapperOptions): Clau
           },
         ];
       }
-      case 'compact_boundary':
-        return [{ type: 'status', state: 'compacting', detail: 'compact_boundary' }];
+      case 'compact_boundary': {
+        const r = parse(RawCompactBoundarySchema, raw, 'system/compact_boundary');
+        if (!r.ok) return r.events;
+        const m = r.data.compact_metadata;
+        const trigger = m?.trigger === 'manual' || m?.trigger === 'auto' ? m.trigger : 'unknown';
+        // The session now holds the summary: until the next request, that is its size.
+        if (typeof m?.post_tokens === 'number') contextTokens = m.post_tokens;
+        return [
+          {
+            type: 'status',
+            state: 'compacting',
+            detail: 'compact_boundary',
+            compacted: {
+              trigger,
+              ...(typeof m?.pre_tokens === 'number' ? { preTokens: m.pre_tokens } : {}),
+              ...(typeof m?.post_tokens === 'number' ? { postTokens: m.post_tokens } : {}),
+            },
+          },
+        ];
+      }
       default:
         return unknownOnce(subtype === undefined ? 'system' : `system/${subtype}`);
     }
@@ -265,6 +286,24 @@ export function createClaudeEventMapper(options: ClaudeEventMapperOptions): Clau
         (usage.input_tokens ?? 0) +
         (usage.cache_read_input_tokens ?? 0) +
         (usage.cache_creation_input_tokens ?? 0);
+    }
+    const messageId = d.message.id;
+    if (
+      usage &&
+      d.message.model !== '<synthetic>' &&
+      messageId !== undefined &&
+      !countedMessages.has(messageId)
+    ) {
+      countedMessages.add(messageId);
+      out.push({
+        type: 'call-usage',
+        model: d.message.model ?? '',
+        parentToolCallId,
+        inputTokens: usage.input_tokens ?? 0,
+        outputTokens: usage.output_tokens ?? 0,
+        cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+        cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+      });
     }
     return out;
   }
@@ -373,6 +412,20 @@ export function createClaudeEventMapper(options: ClaudeEventMapperOptions): Clau
 
     const usage = buildUsage(d);
     if (usage) result.usage = usage;
+    if (d.modelUsage) {
+      result.byModel = Object.fromEntries(
+        Object.entries(d.modelUsage).map(([model, m]) => [
+          model,
+          {
+            inputTokens: m.inputTokens ?? 0,
+            outputTokens: m.outputTokens ?? 0,
+            cacheReadTokens: m.cacheReadInputTokens ?? 0,
+            cacheCreationTokens: m.cacheCreationInputTokens ?? 0,
+            ...(typeof m.costUSD === 'number' ? { costUsd: m.costUSD } : {}),
+          },
+        ]),
+      );
+    }
     return [result];
   }
 

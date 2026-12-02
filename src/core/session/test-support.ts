@@ -422,8 +422,9 @@ export class FakeUi implements UiPort {
     this.record('openChangeDiff', folderKey, path);
     return Promise.resolve();
   }
-  openAllChanges(folderKey: FolderKey): Promise<void> {
-    this.record('openAllChanges', folderKey);
+  openAllChanges(folderKey: FolderKey, paths?: readonly string[]): Promise<void> {
+    if (paths === undefined) this.record('openAllChanges', folderKey);
+    else this.record('openAllChanges', folderKey, paths);
     return Promise.resolve();
   }
   showLogs(): void {
@@ -548,7 +549,7 @@ function trackedProvider(
         ? status
         : { ...status, capabilities: { ...status.capabilities, forkAtMessage } };
     },
-    listModels: (custom) => first.listModels(custom),
+    listModels: (custom, known) => first.listModels(custom, known),
     startTurn(request) {
       const provider = providers[Math.min(calls, providers.length - 1)] ?? first;
       calls += 1;

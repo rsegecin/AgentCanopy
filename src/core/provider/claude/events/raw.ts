@@ -25,6 +25,16 @@ export const RawInitSchema = z.looseObject({
 });
 export type RawInit = z.infer<typeof RawInitSchema>;
 
+export const RawCompactBoundarySchema = z.looseObject({
+  compact_metadata: z
+    .looseObject({
+      trigger: z.string().nullish(),
+      pre_tokens: z.number().nullish(),
+      post_tokens: z.number().nullish(),
+    })
+    .nullish(),
+});
+
 export const RawSessionStateSchema = z.looseObject({ state: z.string() });
 
 export const RawStatusSchema = z.looseObject({ status: z.string().nullish() });
@@ -79,6 +89,7 @@ export const RawAssistantSchema = z.looseObject({
   parent_tool_use_id: parentToolUseId,
   error: z.string().nullish(),
   message: z.looseObject({
+    id: z.string().optional(),
     model: z.string().optional(),
     content: z.array(RawContentBlockSchema),
     usage: RawUsageSchema.nullish(),
@@ -128,7 +139,17 @@ export const RawResultSchema = z.looseObject({
   duration_ms: z.number().optional(),
   usage: RawUsageSchema.nullish(),
   modelUsage: z
-    .record(z.string(), z.looseObject({ contextWindow: z.number().optional() }))
+    .record(
+      z.string(),
+      z.looseObject({
+        contextWindow: z.number().optional(),
+        inputTokens: z.number().optional(),
+        outputTokens: z.number().optional(),
+        cacheReadInputTokens: z.number().optional(),
+        cacheCreationInputTokens: z.number().optional(),
+        costUSD: z.number().optional(),
+      }),
+    )
     .nullish(),
   total_cost_usd: z.number().nullish(),
   permission_denials: z

@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
-import { PromptSchema } from '../../shared';
+import { PromptSchema, parseModelChoice } from '../../shared';
 import type {
   AgentEvent,
   ApprovalSource,
@@ -49,6 +49,7 @@ import type {
   SessionRef,
   TurnContext,
   ToolHookEvent,
+  ToolHookFacts,
   TurnHandle,
   TurnImage,
   TurnObserver,
@@ -61,7 +62,7 @@ import type {
 import { SYSTEM_PROMPT_APPEND, composePrompt } from '../conversations/compose';
 import { reconstructContext } from '../conversations/reconstruct';
 import type { ConversationStore } from '../conversations/store';
-import { planToolInputSchema, renderPlanBlock } from '../plans';
+import { planBlockDigest, planToolInputSchema, renderPlanBlock } from '../plans';
 import type { PlanStore } from '../plans';
 import { ensurePrivateDir, newId, redact } from '../util';
 import { isInside } from './paths';
@@ -69,12 +70,14 @@ import { displayHashOf } from './prompts';
 import type { PendingPrompt } from './prompts';
 import { previewOf } from './state';
 import type { ConvRuntime, SessionState } from './state';
-import { TEXT, errorSentence, formatResetTime, resultSentence } from './text';
+import { TEXT, compactedNotice, errorSentence, formatResetTime, resultSentence } from './text';
 
 /** The assistant message is written at most this often while it changes. */
 const PERSIST_INTERVAL_MS = 1000;
 /** Names of unsaved files listed in the warning before the turn. */
 const MAX_UNSAVED_LISTED = 5;
+/** Most pre-hook records kept at once; a call whose request never comes must not grow the map. */
+const MAX_PRE_TOOL_HOOKS = 256;
 
 type MetaPatch = Parameters<ConversationStore['updateMeta']>[1];
 
@@ -130,7 +133,7 @@ export interface TurnServices {
     | {
         meta: ConversationMeta;
         /** The parent's turns, oldest first, with the provider event that ends each. */
-        turns: { id: TurnId; forkPointEventId?: string }[];
+        turns: { id: TurnId; forkPointEventId?: string; sessionId?: string }[];
         /** Whether a turn is running in the parent. Then nothing is held. */
         running: boolean;
         release: () => void;
@@ -152,6 +155,8 @@ export interface TurnStart {
   text: string;
   /** What the provider is asked, when that differs from `text` (the execution prompt of a plan). */
   promptText?: string;
+  /** The turn only compacts the session it resumes, with these focus instructions (may be empty). */
+  compact?: { focus: string };
   mode: Mode;
   model: string;
   attachments: Attachment[];
@@ -194,6 +199,10 @@ export class TurnRun {
   readonly conversationId: ConversationId;
   readonly folderKey: FolderKey;
   readonly mode: Mode;
+  /** The model the provider is asked for: the model choice without its `+delegate` suffix. */
+  readonly providerModel: string;
+  /** The id of the provider this turn runs on. */
+  readonly providerId: string;
   /** Resolves when the turn has ended and everything is written. Never rejects. */
   readonly done: Promise<void>;
 
@@ -219,6 +228,12 @@ export class TurnRun {
   private closed = false;
   private handle: TurnHandle | undefined;
   private registration: TurnRegistration | undefined;
+  /**
+   * What each PreToolUse hook reported, by tool call id, until the permission request for the same
+   * call takes it (or the PostToolUse hook drops it). Ids belong to one provider process, so the
+   * map is emptied whenever the host registration is replaced. Capped, oldest first.
+   */
+  private readonly preToolHooks = new Map<string, ToolHookFacts>();
   private session: SessionPlan = { ref: { kind: 'new', sessionId: '' }, prefix: '' };
   private retried = false;
   private failed = false;
@@ -252,7 +267,25 @@ export class TurnRun {
   private parentRelease: (() => void) | undefined;
   private final: FinalState | undefined;
   private usage: UsageInfo | undefined;
+  private revertedPaths: string[] = [];
+  /** The digest of the plan block this turn sends in full, if it sends one. */
+  private planDigest: string | undefined;
+  /** Claude Code compacted the session during this turn: what it holds of earlier prompts is a summary. */
+  private compacted = false;
+  /** Model requests of this turn and their token sums, for the log. Subagent requests included. */
+  private readonly calls = {
+    count: 0,
+    subagent: 0,
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  };
   private forkPointEventId: string | undefined;
+  /** Whether the model choice asks for "orchestrate and delegate" (its `+delegate` suffix). */
+  private readonly delegate: boolean;
+  /** The model id the provider's session event named, the last one seen. */
+  private reported: string | undefined;
 
   private prompt = '';
   private userIndex = -1;
@@ -277,6 +310,10 @@ export class TurnRun {
     this.conversationId = input.runtime.id;
     this.folderKey = input.folder.key;
     this.mode = input.mode;
+    const choice = parseModelChoice(input.model);
+    this.providerModel = choice.model;
+    this.delegate = choice.delegate;
+    this.providerId = input.provider.id;
     this.profile = input.profile;
     // The turn starts from its own snapshot of the settings, narrowed by what they are now.
     this.observeSettings(input.settings);
@@ -287,6 +324,11 @@ export class TurnRun {
     this.done = new Promise<void>((resolve) => {
       this.resolveDone = resolve;
     });
+  }
+
+  /** The model id the provider reported for this turn (the full id behind an alias), once it has. */
+  get reportedModel(): string | undefined {
+    return this.reported;
   }
 
   /** Begins the turn. The user's message is in the views before this returns. */
@@ -415,29 +457,52 @@ export class TurnRun {
 
   /** The prompt for the provider. Built after the turn is stored, because it asks the review for what was reverted. */
   private async composeTurnPrompt(): Promise<void> {
-    const { text, mode, attachments } = this.input;
-    const { plan, meta } = this.runtime.data;
     let revertedPaths: string[] = [];
     try {
       revertedPaths = (await this.services.revertedSinceLastTurn?.(this.input.folder.key)) ?? [];
     } catch (error) {
       this.logger.warn('the reverted files could not be listed', { error: redact(String(error)) });
     }
+    this.revertedPaths = revertedPaths;
+    this.renderPrompt();
+  }
+
+  /** Renders the prompt for the session chosen so far. Again when that session is replaced. */
+  private renderPrompt(): void {
+    const { text, mode, attachments } = this.input;
+    const { plan, meta } = this.runtime.data;
+    const revertedPaths = this.revertedPaths;
+    this.planDigest = undefined;
+    if (this.input.compact) {
+      // The provider's own command, alone: a context block in front would make it plain text.
+      const focus = this.input.compact.focus.trim();
+      this.prompt = focus.length > 0 ? `/compact ${focus}` : '/compact';
+      return;
+    }
     this.prompt = composePrompt({
       mode,
       text: this.input.promptText ?? text,
       attachments,
       planLocked: meta.planLocked,
+      // Plan execution turns are Agent turns too; Ask, Plan and side questions never delegate.
+      ...(mode === 'agent' && this.delegate ? { delegate: true } : {}),
       // Only when Auto covers commands: with alwaysAskCommands on, commands still ask.
       ...(this.autoApplies() && !this.input.settings.alwaysAskCommands
-        ? { agentAuto: true, agentAutoWebTools: this.input.settings.agentAutoWebTools }
+        ? {
+            agentAuto: true,
+            agentAutoWebTools: this.input.settings.agentAutoWebTools,
+            agentAutoProtected: this.input.settings.protectedEdits,
+          }
         : {}),
       ...(revertedPaths.length > 0 ? { revertedPaths } : {}),
       // The execution prompt of an approved plan carries that version itself.
       ...(plan && plan.versions.length > 0 && this.input.promptText === undefined
         ? {
             // Only the Plan mode turn of an unlocked plan may change it; everywhere else it is read-only.
-            planBlock: renderPlanBlock(plan, { locked: mode !== 'plan' || meta.planLocked }),
+            planBlock: renderPlanBlock(plan, {
+              locked: mode !== 'plan' || meta.planLocked,
+              unchanged: this.planAlreadySent(plan),
+            }),
           }
         : {}),
     });
@@ -457,12 +522,57 @@ export class TurnRun {
     if (meta.model !== this.input.model) patch.model = this.input.model;
     if (Object.keys(patch).length > 0) await this.patchMeta(patch);
 
-    if (meta.sessionId !== undefined && meta.fork?.exactness !== 'pending') {
+    if (this.executesPlanAlone() && meta.fork?.exactness !== 'pending') {
+      // The execution prompt carries the whole plan and the user's decisions: the planning
+      // conversation stays out, so every request of the execution is smaller.
+      const sessionId = newId();
+      await this.patchMeta({ sessionId });
+      if (meta.sessionId !== undefined) this.addNotice('info', TEXT.planNewSession);
+      this.session = { ref: { kind: 'new', sessionId }, prefix: '' };
+    } else if (meta.sessionId !== undefined && meta.fork?.exactness !== 'pending') {
       this.session = { ref: { kind: 'resume', sessionId: meta.sessionId }, prefix: '' };
     } else if (meta.fork?.exactness !== 'pending') {
       this.session = await this.freshSession();
     }
     // A branch that is still pending is planned just before the provider starts: see `planForkSession`.
+  }
+
+  /**
+   * Whether the session this turn resumes already holds the current plan block in full. Decided
+   * when the turn starts, because the session may still change before the provider runs.
+   */
+  private planAlreadySent(plan: PlanDoc): boolean {
+    const sent = this.runtime.data.meta.planSent;
+    const digest = planBlockDigest(plan);
+    const ref = this.session.ref;
+    const unchanged =
+      sent !== undefined &&
+      ref.kind === 'resume' &&
+      sent.sessionId === ref.sessionId &&
+      sent.digest === digest;
+    // Recorded when the turn ends, only for a block sent in full.
+    if (!unchanged) this.planDigest = digest;
+    return unchanged;
+  }
+
+  /**
+   * Remembers the plan block this session received in full, so later turns send only a pointer.
+   * Forgotten after a compaction: the summary may not keep the plan word for word.
+   */
+  private async recordPlanSent(): Promise<void> {
+    const { sessionId, planSent } = this.runtime.data.meta;
+    if (this.compacted) {
+      if (planSent !== undefined) await this.patchMeta({ planSent: undefined });
+      return;
+    }
+    // Output from the model shows the session took the prompt.
+    if (this.planDigest === undefined || sessionId === undefined || !this.sawOutput) return;
+    await this.patchMeta({ planSent: { sessionId, digest: this.planDigest } });
+  }
+
+  /** An approved plan's execution turn that runs in a session of its own. */
+  private executesPlanAlone(): boolean {
+    return this.input.promptText !== undefined && this.input.settings.planNewSession;
   }
 
   /**
@@ -520,7 +630,8 @@ export class TurnRun {
         this.parentRelease = parent.release;
         return this.startForkAttempt({
           kind: 'fork',
-          fromSessionId,
+          // A plan's execution starts a new session: earlier turns are cut from the one they ran in.
+          fromSessionId: keptTurn.sessionId ?? fromSessionId,
           newSessionId: newId(),
           atProviderEventId: keptTurn.forkPointEventId,
         });
@@ -600,6 +711,8 @@ export class TurnRun {
     await this.patchMeta({ sessionId: undefined });
     this.addNotice('info', TEXT.sessionLost);
     this.session = await this.freshSession();
+    // The new session never received the plan: send it in full.
+    this.renderPrompt();
   }
 
   private async launch(plan: SessionPlan): Promise<TurnHandle> {
@@ -607,6 +720,7 @@ export class TurnRun {
     this.session = plan;
     this.registration?.dispose();
     this.registration = undefined;
+    this.preToolHooks.clear();
     await fs.rm(this.runDir, { recursive: true, force: true });
     await ensurePrivateDir(this.runDir);
     const planTool = this.offersPlanTool();
@@ -625,11 +739,15 @@ export class TurnRun {
       prompt: plan.prefix.length > 0 ? `${plan.prefix}\n\n${this.prompt}` : this.prompt,
       ...(this.input.images ? { images: this.input.images } : {}),
       mode: this.input.mode,
-      model: this.input.model,
+      model: this.providerModel,
       session: plan.ref,
       profile: this.profile,
       host: registration.endpoint,
       systemPromptAppend: SYSTEM_PROMPT_APPEND,
+      ...(this.input.compact ? { compact: true as const } : {}),
+      ...(this.input.settings.autoCompactTokens > 0
+        ? { autoCompactTokens: this.input.settings.autoCompactTokens }
+        : {}),
       runDir: this.runDir,
     };
     const handle = this.input.provider.startTurn(request);
@@ -678,6 +796,7 @@ export class TurnRun {
       this.persistTimer = undefined;
       this.registration?.dispose();
       this.registration = undefined;
+      this.preToolHooks.clear();
       await fs.rm(this.runDir, { recursive: true, force: true }).catch((error: unknown) => {
         this.logger.warn('a run directory could not be removed', { error: redact(String(error)) });
       });
@@ -705,6 +824,7 @@ export class TurnRun {
 
       const message = this.assistantMessage();
       if (message) await store.putMessage(this.conversationId, message);
+      await this.recordPlanSent();
       const current = this.currentTurn();
       if (current) {
         const next: Turn = {
@@ -714,7 +834,12 @@ export class TurnRun {
           ...(final.error !== undefined ? { error: final.error } : {}),
           // Only a turn that ended normally ends on an event a fork can be cut at.
           ...(this.forkPointEventId !== undefined && final.status === 'completed'
-            ? { forkPointEventId: this.forkPointEventId }
+            ? {
+                forkPointEventId: this.forkPointEventId,
+                ...(this.runtime.data.meta.sessionId !== undefined
+                  ? { sessionId: this.runtime.data.meta.sessionId }
+                  : {}),
+              }
             : {}),
           ...(this.usage ? { usage: sanitizeUsage(this.usage) } : {}),
         };
@@ -746,6 +871,7 @@ export class TurnRun {
   /** A turn that could have saved a plan, in a conversation that has none, and did not try. */
   private expectedPlan(): boolean {
     if (this.input.mode !== 'plan' || !this.offersPlanTool() || this.planToolCalled) return false;
+    if (this.input.compact) return false;
     const plan = this.runtime.data.plan;
     return plan === null || plan.versions.length === 0;
   }
@@ -895,6 +1021,7 @@ export class TurnRun {
   }
 
   private async onToolHook(event: ToolHookEvent): Promise<void> {
+    this.recordToolHook(event);
     const context = this.turnContext;
     if (!context) return;
     for (const observer of this.ranBefore) {
@@ -904,6 +1031,25 @@ export class TurnRun {
       } catch (error) {
         this.logger.warn('an observer failed on a tool hook', { error: redact(String(error)) });
       }
+    }
+  }
+
+  /** Keeps what a pre-hook reported, for the permission request of the same call. */
+  private recordToolHook(event: ToolHookEvent): void {
+    if (event.phase === 'post') {
+      this.preToolHooks.delete(event.toolCallId);
+      return;
+    }
+    // Delete first so a repeated id counts as the newest entry.
+    this.preToolHooks.delete(event.toolCallId);
+    this.preToolHooks.set(event.toolCallId, {
+      ...(event.cwd !== undefined ? { cwd: event.cwd } : {}),
+      ...(event.agentId !== undefined ? { agentId: event.agentId } : {}),
+    });
+    while (this.preToolHooks.size > MAX_PRE_TOOL_HOOKS) {
+      const oldest = this.preToolHooks.keys().next();
+      if (oldest.done) break;
+      this.preToolHooks.delete(oldest.value);
     }
   }
 
@@ -974,8 +1120,9 @@ export class TurnRun {
     for (const observer of this.ranBefore) {
       if (!observer.afterTurn) continue;
       try {
-        for (const notice of await observer.afterTurn(context, outcome)) {
-          this.addNotice(notice.level, notice.text);
+        for (const addition of await observer.afterTurn(context, outcome)) {
+          if ('kind' in addition) this.pushPart(addition);
+          else this.addNotice(addition.level, addition.text);
         }
       } catch (error) {
         this.logger.warn('an observer failed after a turn', { error: redact(String(error)) });
@@ -1018,6 +1165,25 @@ export class TurnRun {
       case 'session':
         this.onSession(event);
         return undefined;
+      case 'call-usage': {
+        const calls = this.calls;
+        calls.count += 1;
+        if (event.parentToolCallId !== null) calls.subagent += 1;
+        calls.input += event.inputTokens;
+        calls.output += event.outputTokens;
+        calls.cacheRead += event.cacheReadTokens;
+        calls.cacheWrite += event.cacheCreationTokens;
+        this.logger.info('model call', {
+          turn: this.turnId,
+          model: event.model,
+          subagent: event.parentToolCallId !== null,
+          input: event.inputTokens,
+          output: event.outputTokens,
+          cacheRead: event.cacheReadTokens,
+          cacheWrite: event.cacheCreationTokens,
+        });
+        return undefined;
+      }
       case 'text-delta':
         if (event.parentToolCallId === null) {
           this.sawOutput = true;
@@ -1040,6 +1206,7 @@ export class TurnRun {
         return undefined;
       case 'status':
         this.onStatus(event.state);
+        if (event.compacted) this.addNotice('info', compactedNotice(event.compacted));
         return undefined;
       case 'retry':
         this.setActivity(`Retrying (${event.attempt} of ${event.maxRetries})…`);
@@ -1054,7 +1221,7 @@ export class TurnRun {
         this.logger.debug('an unknown event type', { type: event.rawType });
         return undefined;
       case 'error': {
-        const sentence = errorSentence(event.category, this.input.model, event.message);
+        const sentence = errorSentence(event.category, this.providerModel, event.message);
         this.errorNoticed = true;
         this.addNotice('error', sentence);
         if (event.category === 'authentication') {
@@ -1070,6 +1237,7 @@ export class TurnRun {
   }
 
   private onSession(event: SessionEvent): void {
+    if (typeof event.model === 'string' && event.model.length > 0) this.reported = event.model;
     if (event.sessionId.length > 0 && event.sessionId !== sessionIdOf(this.session.ref)) {
       this.track(this.patchMeta({ sessionId: event.sessionId }));
     }
@@ -1078,6 +1246,7 @@ export class TurnRun {
   private onStatus(state: 'running' | 'idle' | 'compacting' | 'retrying'): void {
     switch (state) {
       case 'compacting':
+        this.compacted = true;
         this.setActivity('Compacting the conversation…');
         break;
       case 'running':
@@ -1128,11 +1297,24 @@ export class TurnRun {
       (this.session.ref.kind === 'resume' || this.session.ref.kind === 'fork') &&
       !this.retried &&
       !this.sawOutput &&
-      !this.cancelRequested
+      !this.cancelRequested &&
+      // A new session has nothing to compact.
+      !this.input.compact
     ) {
       return 'retry';
     }
     if (event.usage) this.usage = event.usage;
+    this.logger.info('turn usage', {
+      turn: this.turnId,
+      conversation: this.conversationId,
+      mode: this.input.mode,
+      session: this.session.ref.kind,
+      calls: this.calls,
+      contextTokens: event.usage?.contextTokens,
+      contextWindow: event.usage?.contextWindow,
+      costUsd: event.usage?.costUsd,
+      byModel: event.byModel,
+    });
     switch (event.outcome) {
       case 'completed':
         // The user asked to stop: a turn that happened to finish first is still shown as stopped.
@@ -1145,7 +1327,7 @@ export class TurnRun {
       case 'error':
       case 'limit':
         this.hitLimit = event.outcome === 'limit';
-        this.final = { status: 'error', error: resultSentence(event, this.input.model) };
+        this.final = { status: 'error', error: resultSentence(event, this.providerModel) };
         break;
     }
     return undefined;
@@ -1312,8 +1494,12 @@ export class TurnRun {
 
   // ---- permission requests and questions -------------------------------------------------------------
 
-  private async onPermissionRequest(request: PermissionRequest): Promise<PermissionResponse> {
-    const id = request.toolCallId;
+  private async onPermissionRequest(original: PermissionRequest): Promise<PermissionResponse> {
+    const id = original.toolCallId;
+    const hook = this.preToolHooks.get(id);
+    this.preToolHooks.delete(id);
+    // The spread copies `signal`, a plain property, so the policy sees the provider's own signal.
+    const request = hook !== undefined ? { ...original, hook } : original;
     this.awaiting.add(id);
     this.openCalls.add(id);
     if (!this.closed) this.setToolStatusIf(id, 'running', 'awaiting-approval');

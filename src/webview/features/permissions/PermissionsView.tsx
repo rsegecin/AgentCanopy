@@ -5,6 +5,7 @@ import type {
   FolderPermissions,
   PermissionSwitch,
   PolicySettings,
+  ProtectedEdits,
   SavedPermission,
   SavedPermissionKind,
   WebviewMessage,
@@ -26,39 +27,58 @@ const SWITCH_TEXT: Record<PermissionSwitch, { label: string; description: string
   'read-outside': {
     label: 'Reads outside the folder',
     description:
-      "Read and search files anywhere on this machine. Credential locations and AgentCanopy's own storage still ask.",
+      "Read and search files anywhere on this machine. Credential locations and AgentCanopy's own storage still ask, except Claude Code's memory for this folder.",
   },
   'web-fetch': { label: 'Web fetch', description: 'Fetch any web address.' },
   'web-search': { label: 'Web search', description: 'Run any web search.' },
 };
 
 const GROUPS: { kind: SavedPermissionKind; title: string }[] = [
-  { kind: 'read-directory', title: 'Folders' },
+  { kind: 'read-directory', title: 'Folders (read)' },
+  { kind: 'edit-directory', title: 'Folders (read and edit)' },
   { kind: 'web-site', title: 'Web sites' },
   { kind: 'command', title: 'Commands' },
   { kind: 'mcp-tool', title: 'Tools' },
 ];
 
-const ALWAYS_ASKS: { what: string; why: string }[] = [
+const PROTECTED_WHY = 'They can run code or change approvals later.';
+
+/** The protected-files item of "Always asks", as `agentCanopy.agent.protectedEdits` decides it. */
+const PROTECTED_ASKS: Record<ProtectedEdits, { what: string; why: string }> = {
+  all: {
+    what: 'Edits to protected files (.git, .vscode, .claude, .env and others).',
+    why: `${PROTECTED_WHY} They ask also inside a folder allowed for edits.`,
+  },
+  'git-env': {
+    what: 'Edits to .git and .env files, and to any protected file in a folder allowed for edits.',
+    why: `${PROTECTED_WHY} Review and checkpoints cannot show or undo .git and .env files.`,
+  },
+  none: { what: 'Edits to protected files in a folder allowed for edits.', why: PROTECTED_WHY },
+};
+
+const alwaysAsks = (protectedEdits: ProtectedEdits): { what: string; why: string }[] => [
   {
-    what: 'Edits outside the folder.',
+    what: 'Edits outside the folder, except in folders you allowed for edits.',
     why: 'Review and checkpoints cannot undo them.',
   },
-  {
-    what: 'Edits to protected files.',
-    why: 'They can run code or change approvals later.',
-  },
+  PROTECTED_ASKS[protectedEdits],
   {
     what: 'Tools that are not from a tool server, such as skills and background commands.',
     why: 'No rule for them can be checked.',
   },
   {
     what: "Credential locations and AgentCanopy's own storage.",
-    why: 'They ask also with a switch on or inside a saved folder.',
+    why: "They ask also with a switch on or inside a saved folder. The one exception is reading Claude Code's memory for this folder, which never asks.",
   },
 ];
 
 const onOff = (value: boolean): string => (value ? 'On' : 'Off');
+
+const PROTECTED_VALUES: Record<ProtectedEdits, string> = {
+  all: 'Ask for all',
+  'git-env': 'Ask for .git and .env',
+  none: 'Never ask',
+};
 
 const SETTINGS_ROWS: {
   label: string;
@@ -69,6 +89,11 @@ const SETTINGS_ROWS: {
     label: 'Edits inside the folder',
     id: 'agentCanopy.agent.editApproval',
     value: (s) => (s.editApproval === 'auto' ? 'Without asking' : 'Ask'),
+  },
+  {
+    label: 'Protected files inside the folder',
+    id: 'agentCanopy.agent.protectedEdits',
+    value: (s) => PROTECTED_VALUES[s.protectedEdits],
   },
   {
     label: 'Always ask for commands and tools',
@@ -253,14 +278,26 @@ export function PermissionsView() {
                   change('add', { type: 'permissions.addDirectory' });
                 }}
               >
-                Allow a folder...
+                Allow reads in a folder...
+              </button>
+              <button
+                type="button"
+                className="button button--secondary"
+                data-focus-key="add-edit"
+                disabled={disabled}
+                aria-describedby={reasonRef}
+                onClick={() => {
+                  change('add-edit', { type: 'permissions.addEditDirectory' });
+                }}
+              >
+                Allow edits in a folder...
               </button>
             </div>
           </Section>
 
           <Section title="Always asks">
             <ul className="permissions-list permissions-list--plain">
-              {ALWAYS_ASKS.map((item) => (
+              {alwaysAsks(settings.protectedEdits).map((item) => (
                 <li key={item.what} className="permissions-ask">
                   <span className="permissions-label">{item.what}</span>{' '}
                   <span className="muted">{item.why}</span>

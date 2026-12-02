@@ -1,6 +1,6 @@
 # AgentCanopy
 
-AgentCanopy is a free, MIT-licensed VS Code extension that puts a chat view in the Secondary Side Bar and runs the Claude Code command-line tool for you. It has three modes: Ask (read-only questions about your code), Plan (a saved, versioned plan you review before anything changes) and Agent (edits and commands, which ask for your approval unless you turn on Auto for a conversation). Everything an agent changes in your folder is tracked, so you can review it, accept or reject it, and go back to an earlier state.
+AgentCanopy is a free, MIT-licensed VS Code extension that puts a chat view in the Secondary Side Bar and runs the Claude Code command-line tool for you. It has three modes: Ask (read-only questions about your code), Plan (a saved, versioned plan you review before anything changes) and Agent (edits and commands, which ask for your approval unless Auto is on for the conversation, which you turn on with a switch or by approving a plan). Everything an agent changes in your folder is tracked, so you can review it, accept or reject it, and go back to an earlier state.
 
 AgentCanopy does not include Claude Code and is not affiliated with, endorsed by, or sponsored by Anthropic or by Cursor. It runs the Claude Code CLI that you installed yourself, unmodified, and uses whatever sign-in that CLI already has. It never asks for, reads, stores or forwards a password, token or API key. Signing in happens in Claude Code itself: the Sign In action opens a terminal running `claude auth login`.
 
@@ -13,25 +13,29 @@ Using AgentCanopy consumes your own Claude Code usage: subscription limits or AP
 - A trusted workspace folder. Nothing runs in an untrusted workspace or in a window with no folder open.
 - Node.js 22 or newer, only to build the extension from source.
 
-AgentCanopy is tested on macOS. Windows and Linux are covered by the CI configuration, which has not been run yet. See [docs/limitations.md](docs/limitations.md).
+AgentCanopy is tested on macOS. CI runs the tests on macOS, Linux and Windows. See [docs/limitations.md](docs/limitations.md).
 
-## Install from source
+## Install
 
-AgentCanopy is not published to the Marketplace yet. Build a VSIX from a clone of this repository:
+Search for **AgentCanopy** in the Extensions view and install it. It is published as a pre-release version.
+
+### From source
+
+Build a VSIX from a clone of this repository:
 
 ```sh
 npm install
 npm run package
 ```
 
-This writes `agentcanopy-0.1.0.vsix` to the repository root. In VS Code, run **Extensions: Install from VSIX...** from the Command Palette and pick that file.
+This writes `agentcanopy-<version>.vsix` to the repository root. In VS Code, run **Extensions: Install from VSIX...** from the Command Palette and pick that file.
 
 ## First use
 
 1. Open a folder and trust it.
 2. Open the AgentCanopy view in the Secondary Side Bar. If you cannot see it, run **AgentCanopy: Focus Chat** or click **AgentCanopy** in the status bar.
 3. Look at the provider status in the view's header. **Ready** means Claude Code was found, is new enough and is signed in. Anything else shows a banner with the reason and a **Check again** or **Sign in** button.
-4. Choose a mode (Ask, Plan or Agent) and a model under the message box. New conversations start in the mode set by `agentCanopy.defaultMode`, which is `ask`.
+4. Choose a mode (Ask, Plan or Agent) and a model under the message box. The model selector shows the version of each model. New conversations start in the mode set by `agentCanopy.defaultMode`, which is `ask`.
 5. Type a message and press Enter (Shift+Enter adds a line). Type `@` to attach a file or folder, or use the buttons beside the model selector to add a file, a folder, the editor selection or the current problems. **AgentCanopy: Add Selection to Chat** is also in the editor context menu.
 
 The tabs are Chat, Checkpoints, History and Permissions. Checkpoints appears once there is a step in the folder's history. Permissions appears while something is saved for the folder or a switch is on, and **More actions > Permissions** opens it at any time. Plans, the agent's questions and the changes an Agent turn made are cards in the chat, not tabs. Use **AgentCanopy: Open Chat in Editor Area** to move the chat into an editor tab.
@@ -80,10 +84,11 @@ Details: [docs/guide/plan-mode.md](docs/guide/plan-mode.md).
 Agent can edit files and run commands.
 
 - Edits inside the workspace are applied without asking and are tracked for review. `agentCanopy.agent.editApproval` can make every edit ask.
-- A terminal command asks first, including harmless ones such as `ls`, unless you chose **Always allow** for that exact command or turned on Auto for the conversation (see below). Reads inside the workspace go through without a prompt. Reads outside it, edits to protected paths, edits outside the workspace and web access ask first.
-- **Always allow** is offered for a plain literal command (never one that starts with an environment variable), a plain PowerShell command, a folder to read from and a web site to fetch from, and you confirm it in a native dialog.
-- **Permissions** is a tab, also opened by **AgentCanopy: Show Permissions**. For the workspace folder it lists what you saved with **Always allow**, with **Remove** for each, and has three switches, off by default, that let reads outside the folder, web fetch and web search run without asking; credential locations and AgentCanopy's own storage always ask, and edits outside the folder do too. Turning a switch on and adding a folder need a native dialog, removing and turning off do not, and nothing is stored in the repository or in VS Code settings. A saved site or the fetch switch lets file contents leave in an address; read [SECURITY.md](SECURITY.md#permissions).
-- **Auto** is a switch next to the mode selector, per conversation, off by default. After you confirm a native dialog, terminal commands and edits inside the workspace run without asking for each one. This removes a safeguard on purpose: commands then run unreviewed with your privileges, and review and checkpoints do not undo what they do outside the folder, to Git or over the network. Protected paths, anything outside the workspace, other tools and MCP tools still ask, web access too unless `agentCanopy.agent.auto.webTools` is on, and commands too while `agentCanopy.agent.alwaysAskCommands` is on. Turning Auto off needs no dialog and works at once, also during a turn. A new conversation, a branch and a side question start with it off. Read [SECURITY.md](SECURITY.md#auto) first.
+- A terminal command asks first, unless it is a read-only command, you chose **Always allow** for that exact command, or you turned on Auto for the conversation (see below). A read-only Bash command, such as `git status` or `grep -rn text src | head`, runs without asking when AgentCanopy can tell that it only reads files inside the workspace; the card says "Allowed by AgentCanopy". It is a fixed list of commands and options, judged for each call, and `agentCanopy.agent.alwaysAskCommands` turns it off. Anything not understood asks, and so does every PowerShell command. See [Read-only commands](docs/guide/agent-mode.md#read-only-commands) and [SECURITY.md](SECURITY.md#read-only-commands). Reads inside the workspace go through without a prompt, and so do reads of Claude Code's own memory for the folder. Other reads outside the workspace, edits to protected paths (inside the workspace, `.git` and `.env` files by default; see `agentCanopy.agent.protectedEdits`), edits outside the workspace (unless you saved the folder for edits) and web access ask first.
+- **Always allow** is offered for a plain literal command (never one that starts with an environment variable), a plain PowerShell command, a folder to read from, a folder outside the workspace to edit in (which also allows reads there) and a web site to fetch from, and you confirm it in a native dialog. Review and checkpoints do not cover files outside the workspace folder, so AgentCanopy cannot show or undo edits in a folder saved for edits, and the dialog says so. Protected files, credential locations, AgentCanopy's own storage and network shares still ask there.
+- **Permissions** is a tab, also opened by **AgentCanopy: Show Permissions**. For the workspace folder it lists what you saved with **Always allow**, with **Remove** for each, and has three switches, off by default, that let reads outside the folder, web fetch and web search run without asking; credential locations and AgentCanopy's own storage always ask (reading Claude Code's memory for the folder is the one exception), and edits outside the folder do too, unless you saved the folder for edits (the switches never allow edits). **Allow reads in a folder...** and **Allow edits in a folder...** save a folder from the system's folder picker. Turning a switch on and adding a folder need a native dialog, removing and turning off do not, and nothing is stored in the repository or in VS Code settings. A saved site or the fetch switch lets file contents leave in an address; read [SECURITY.md](SECURITY.md#permissions).
+- **Auto** is a switch next to the mode selector, per conversation, off by default. After you confirm a native dialog, terminal commands and edits inside the workspace run without asking for each one. Approving a plan also turns Auto on for the conversation: its dialog says so in full and is the confirmation. This removes a safeguard on purpose: commands then run unreviewed with your privileges, and review and checkpoints do not undo what they do outside the folder, to Git or over the network. Protected paths, anything outside the workspace, other tools and MCP tools still ask, web access too when `agentCanopy.agent.auto.webTools` is off, and commands too while `agentCanopy.agent.alwaysAskCommands` is on. Turning Auto off needs no dialog and works at once, also during a turn. A new conversation, a branch and a side question start with it off. Read [SECURITY.md](SECURITY.md#auto) first.
+- **Orchestrate and delegate** is an entry of the model selector, offered beside the model's own. In Agent mode, also when an approved plan runs, the model plans, decides and reviews, and AgentCanopy adds an instruction to the turn that tells it to hand routine work to subagents on Haiku and Sonnet. It is an instruction to the model, not something AgentCanopy enforces. What a subagent does reaches the permission policy like the model's own work and is tracked and reviewed like it, but without Auto a subagent's read-only commands ask, and a permission card does not say which subagent asked. In Ask and Plan the choice runs as the plain model. See [Orchestrate and delegate](docs/guide/agent-mode.md#orchestrate-and-delegate).
 - A permission card shows every line of a command, marks each line break and says how many lines there are.
 - Each tool card shows who allowed the call: you, AgentCanopy, Auto ("Auto-approved") or Claude Code, when it allowed the call on its own: tools it runs without asking, such as launching a subagent, and tools your own Claude Code settings pre-approve; never commands, edits, reads or web access, which always reach AgentCanopy's policy.
 
@@ -91,19 +96,19 @@ Details: [docs/guide/agent-mode.md](docs/guide/agent-mode.md).
 
 ## Reviewing changes
 
-When an Agent turn ends, a **Changes** card appears under the chat. It lists every file the agent changed, with its added and removed lines, and while an Agent turn runs in the folder it says "File changes can be reviewed when the turn ends." in place of the file list. Click a path to open the file's diff in VS Code's diff editor, or use the command **AgentCanopy: Show Agent Changes for File**. The card has **Accept All**, **Reject All** and **Open All in Diff Editor**, **Accept** and **Reject** for each file, and a collapsed **Accepted** group. You can collapse the card. Review of single changes is in the editor: changed lines are marked in the gutter and each change has **Accept Change**, **Reject Change** and **Show Diff** actions above it.
+When an Agent turn ends and has left files pending, a **Changed files** card ends the turn in the chat. It lists every file the turn changed, with its added and removed lines. Click a path to open the file's diff in VS Code's diff editor, or use the command **AgentCanopy: Show Agent Changes for File**. The card has **Accept All**, **Reject All** and **Open All in Diff Editor**, which act on the files of that card, **Accept** and **Reject** for each file, and a collapsed **Accepted** group. A pending file has its buttons in the card of the last turn that changed it; the cards of earlier turns stay in the chat as a record. While an Agent turn runs in the folder, the cards have no buttons and say "File changes can be reviewed when the turn ends." Pending files that no card of the open conversation acts on, such as changes of another conversation in the same folder, are listed in a strip between the chat and the message box. Review of single changes is in the editor: changed lines are marked in the gutter and each change has **Accept Change**, **Reject Change** and **Show Diff** actions above it.
 
-| Action                          | Where                                    | Key           |
-| :------------------------------ | :--------------------------------------- | :------------ |
-| Next / previous change          | Editor with pending changes              | Alt+] / Alt+[ |
-| Accept the change at the cursor | Editor with pending changes              | Alt+Enter     |
-| Reject the change at the cursor | Editor with pending changes              | Alt+Backspace |
-| Accept or reject a whole file   | Editor title bar, CodeLens, Changes card | none          |
-| Accept All, Reject All          | Changes card, Command Palette            | none          |
+| Action                          | Where                                          | Key           |
+| :------------------------------ | :--------------------------------------------- | :------------ |
+| Next / previous change          | Editor with pending changes                    | Alt+] / Alt+[ |
+| Accept the change at the cursor | Editor with pending changes                    | Alt+Enter     |
+| Reject the change at the cursor | Editor with pending changes                    | Alt+Backspace |
+| Accept or reject a whole file   | Editor title bar, CodeLens, Changed files card | none          |
+| Accept All, Reject All          | Changed files card, Command Palette            | none          |
 
 - Files that may hold your own work (you changed them too, they changed outside one of the agent's tool calls, or they were reconstructed after an interruption) are listed apart. Rejecting one always asks first. Reject All leaves them out unless you tick them, and never rejects a file that both of you changed or that was reconstructed after an interruption.
 - A file marked **Cannot be restored** was not captured before the agent changed it, so you can accept it but not put the old content back.
-- If the agent changed Claude Code or editor configuration (settings, hooks, skills, `.mcp.json`, Git hooks and similar), the Changes card shows a warning with each file, and you must **Keep** or **Revert** each one, with a confirmation, before the next Agent turn. That section stays visible, also when you collapse the card. Until you decide, Send is disabled in Agent mode and says where to decide; Ask and Plan still work.
+- If the agent changed Claude Code or editor configuration (settings, hooks, skills, `.mcp.json`, Git hooks and similar), the strip between the chat and the message box shows a warning with each file, and you must **Keep** or **Revert** each one, with a confirmation, before the next Agent turn. That section stays visible, also when you collapse the strip. Until you decide, Send is disabled in Agent mode and says where to decide; Ask and Plan still work.
 
 Details: [docs/guide/reviewing-changes.md](docs/guide/reviewing-changes.md).
 
@@ -125,26 +130,27 @@ See [docs/guide/checkpoints-and-branches.md](docs/guide/checkpoints-and-branches
 
 ## Settings
 
-| Setting                                  | Default   | What it does                                                                                                                      |
-| :--------------------------------------- | :-------- | :-------------------------------------------------------------------------------------------------------------------------------- |
-| `agentCanopy.claude.path`                | empty     | Absolute path to `claude`. Empty means search the absolute entries of `PATH` and `~/.local/bin`.                                  |
-| `agentCanopy.defaultMode`                | `ask`     | Mode a new conversation starts in (`ask`, `plan`, `agent`).                                                                       |
-| `agentCanopy.defaultModel`               | `default` | Model for new conversations: an alias, a full id, or `default` to let Claude Code decide.                                         |
-| `agentCanopy.customModels`               | `[]`      | Extra model ids for the model selector.                                                                                           |
-| `agentCanopy.ask.webTools`               | `false`   | Let Ask and Plan use web search and fetch. Fetched pages and queries leave your machine.                                          |
-| `agentCanopy.readOnly.strict`            | `false`   | Refuse Ask and Plan turns when a plugin other than the built-in ones is loaded.                                                   |
-| `agentCanopy.agent.editApproval`         | `auto`    | `auto` applies edits inside the workspace and reviews them afterwards; `ask` asks before every edit.                              |
-| `agentCanopy.agent.alwaysAskCommands`    | `false`   | Ask before every terminal command and ignore all always-allow rules.                                                              |
-| `agentCanopy.agent.sandbox`              | `false`   | Run commands in Claude Code's sandbox (macOS, Linux, WSL2).                                                                       |
-| `agentCanopy.agent.auto.enabled`         | `true`    | Offer the Auto switch in Agent mode. Off hides it and turns Auto off in every conversation, and turning it on again arms nothing. |
-| `agentCanopy.agent.auto.webTools`        | `false`   | Let Auto also approve web fetch and web search. A fetched page can carry instructions for the agent.                              |
-| `agentCanopy.forks.exactEarlierMessages` | `true`    | Ask Claude Code to cut its session when branching from an earlier message. Uses a flag missing from Claude Code's reference.      |
-| `agentCanopy.unsavedFiles`               | `warn`    | Warn at the start of a turn when files have unsaved changes (`warn` or `ignore`).                                                 |
-| `agentCanopy.snapshots.maxFileSizeMB`    | `10`      | Largest file whose content is captured for undoing command changes.                                                               |
-| `agentCanopy.snapshots.maxTotalSizeMB`   | `512`     | Disk budget for captured content per workspace.                                                                                   |
-| `agentCanopy.snapshots.exclude`          | `[]`      | Extra paths to leave out of change tracking, in `.gitignore` syntax.                                                              |
-| `agentCanopy.checkpoints.keepOperations` | `50`      | Checkpoints kept per workspace folder.                                                                                            |
-| `agentCanopy.checkpoints.keepDays`       | `30`      | Days checkpoints are kept.                                                                                                        |
+| Setting                                  | Default          | What it does                                                                                                                                                                           |
+| :--------------------------------------- | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agentCanopy.claude.path`                | empty            | Absolute path to `claude`. Empty means search the absolute entries of `PATH` and `~/.local/bin`.                                                                                       |
+| `agentCanopy.defaultMode`                | `ask`            | Mode a new conversation starts in (`ask`, `plan`, `agent`).                                                                                                                            |
+| `agentCanopy.defaultModel`               | `fable+delegate` | Model for new conversations: an alias, a full id, or `default` to let Claude Code decide. `+delegate` has it orchestrate Agent turns; the default has Fable orchestrate.               |
+| `agentCanopy.customModels`               | `[]`             | Extra model ids for the model selector. `<model>+delegate` adds an "orchestrate and delegate" option for that model.                                                                   |
+| `agentCanopy.ask.webTools`               | `false`          | Let Ask and Plan use web search and fetch. Fetched pages and queries leave your machine.                                                                                               |
+| `agentCanopy.readOnly.strict`            | `false`          | Refuse Ask and Plan turns when a plugin other than the built-in ones is loaded.                                                                                                        |
+| `agentCanopy.agent.editApproval`         | `auto`           | `auto` applies edits inside the workspace and reviews them afterwards; `ask` asks before every edit.                                                                                   |
+| `agentCanopy.agent.protectedEdits`       | `git-env`        | Which edits inside the workspace ask as protected files: `git-env` only `.git` and `.env` files, `all` every protected file, `none` none. Outside the workspace the full list applies. |
+| `agentCanopy.agent.alwaysAskCommands`    | `false`          | Ask before every terminal command and ignore all always-allow rules.                                                                                                                   |
+| `agentCanopy.agent.sandbox`              | `false`          | Run commands in Claude Code's sandbox (macOS, Linux, WSL2).                                                                                                                            |
+| `agentCanopy.agent.auto.enabled`         | `true`           | Offer the Auto switch in Agent mode. Off hides it and turns Auto off in every conversation, and turning it on again arms nothing.                                                      |
+| `agentCanopy.agent.auto.webTools`        | `true`           | Let Auto also approve web fetch and web search. A fetched page can carry instructions for the agent.                                                                                   |
+| `agentCanopy.forks.exactEarlierMessages` | `true`           | Ask Claude Code to cut its session when branching from an earlier message. Uses a flag missing from Claude Code's reference.                                                           |
+| `agentCanopy.unsavedFiles`               | `warn`           | Warn at the start of a turn when files have unsaved changes (`warn` or `ignore`).                                                                                                      |
+| `agentCanopy.snapshots.maxFileSizeMB`    | `10`             | Largest file whose content is captured for undoing command changes.                                                                                                                    |
+| `agentCanopy.snapshots.maxTotalSizeMB`   | `512`            | Disk budget for captured content per workspace.                                                                                                                                        |
+| `agentCanopy.snapshots.exclude`          | `[]`             | Extra paths to leave out of change tracking, in `.gitignore` syntax.                                                                                                                   |
+| `agentCanopy.checkpoints.keepOperations` | `50`             | Checkpoints kept per workspace folder.                                                                                                                                                 |
+| `agentCanopy.checkpoints.keepDays`       | `30`             | Days checkpoints are kept.                                                                                                                                                             |
 
 A setting that narrows Auto takes effect at once, also for a running turn: `agentCanopy.agent.alwaysAskCommands` on, `agentCanopy.agent.auto.webTools` off or `agentCanopy.agent.auto.enabled` off makes the next call ask, and it stays in effect for the rest of that turn even if you change it back. A setting that widens what runs applies from the next turn.
 

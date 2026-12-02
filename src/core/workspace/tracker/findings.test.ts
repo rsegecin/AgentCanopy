@@ -3,7 +3,7 @@ import { promises as fs, readFileSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FileState, PathChange } from '../../../shared';
-import type { ForeignDeltaRecord, OperationRecord } from '../../contracts';
+import { silentLogger, type ForeignDeltaRecord, type OperationRecord } from '../../contracts';
 import { collectGarbage, loadIndex } from '../store';
 import { listWatched, MAX_WATCHED_TREE_FILES } from './config-watch';
 import { LOCK_HELD_MESSAGE } from './lock';
@@ -428,23 +428,28 @@ describe('4. tool windows', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('5. paths the log cannot represent', () => {
-  it('are left out with a note and a warning; the rest of the turn is recorded', async () => {
-    const { ws, turn } = await started({ 'a.ts': 'v0' });
-    await turn.edit('a.ts', 'v1-agent');
-    await turn.shellWrite({ 'c:out.log': 'a script with a Windows path', 'd:x.log': 'x' });
-    const notices = await turn.end();
-    const op = operations(ws)[0]!;
-    expect(op.changes.map((c) => c.path)).toEqual(['a.ts']);
-    const text = '2 changed paths have names AgentCanopy cannot track: c:out.log, d:x.log.';
-    expect(notices.find((n) => n.text.includes('cannot track'))).toEqual({
-      level: 'warning',
-      text,
-    });
-    expect(op.notes).toContain(text);
-    expect(ws.busy()).toBe(false);
-  });
+  // Windows cannot name a file with a colon: `c:out.log` is a stream of a file named `c`.
+  it.skipIf(process.platform === 'win32')(
+    'are left out with a note and a warning; the rest of the turn is recorded',
+    async () => {
+      const { ws, turn } = await started({ 'a.ts': 'v0' });
+      await turn.edit('a.ts', 'v1-agent');
+      await turn.shellWrite({ 'c:out.log': 'a script with a Windows path', 'd:x.log': 'x' });
+      const notices = await turn.end();
+      const op = operations(ws)[0]!;
+      expect(op.changes.map((c) => c.path)).toEqual(['a.ts']);
+      const text = '2 changed paths have names AgentCanopy cannot track: c:out.log, d:x.log.';
+      expect(notices.find((n) => n.text.includes('cannot track'))).toEqual({
+        level: 'warning',
+        text,
+      });
+      expect(op.notes).toContain(text);
+      expect(ws.busy()).toBe(false);
+    },
+  );
 
-  it('names at most three and counts the rest', async () => {
+  // Windows cannot name a file with a colon: `c:out.log` is a stream of a file named `c`.
+  it.skipIf(process.platform === 'win32')('names at most three and counts the rest', async () => {
     const { ws, turn } = await started();
     await turn.shellWrite({
       'a:1': '1',
@@ -461,26 +466,30 @@ describe('5. paths the log cannot represent', () => {
     expect(operations(ws)[0]!.changes.map((c) => c.path)).toEqual(['ok.txt']);
   });
 
-  it('recovery copes with such a path instead of failing on it every time', async () => {
-    await env.write({ 'a.ts': 'v0' });
-    const first = env.tracker();
-    const turn = new Turn(first, env);
-    await turn.begin();
-    await turn.shellWrite({ 'c:out.log': 'x', 'fine.txt': 'y' });
-    await first.dispose();
-    const second = env.tracker({ isProcessAlive: () => false });
-    const result = await second.recover(env.folder, env.settings);
-    expect(result.recovered).toBe(true);
-    expect(
-      result.notes.some((n) =>
-        n.includes('1 changed path has a name AgentCanopy cannot track: c:out.log'),
-      ),
-    ).toBe(true);
-    const ws = second.folder(env.folder.key)!;
-    expect(ws.busy()).toBe(false);
-    expect(operations(ws)[0]!.changes.map((c) => c.path)).toEqual(['fine.txt']);
-    await expect(fs.access(journalPath())).rejects.toThrow();
-  });
+  // Windows cannot name a file with a colon: `c:out.log` is a stream of a file named `c`.
+  it.skipIf(process.platform === 'win32')(
+    'recovery copes with such a path instead of failing on it every time',
+    async () => {
+      await env.write({ 'a.ts': 'v0' });
+      const first = env.tracker();
+      const turn = new Turn(first, env);
+      await turn.begin();
+      await turn.shellWrite({ 'c:out.log': 'x', 'fine.txt': 'y' });
+      await first.dispose();
+      const second = env.tracker({ isProcessAlive: () => false });
+      const result = await second.recover(env.folder, env.settings);
+      expect(result.recovered).toBe(true);
+      expect(
+        result.notes.some((n) =>
+          n.includes('1 changed path has a name AgentCanopy cannot track: c:out.log'),
+        ),
+      ).toBe(true);
+      const ws = second.folder(env.folder.key)!;
+      expect(ws.busy()).toBe(false);
+      expect(operations(ws)[0]!.changes.map((c) => c.path)).toEqual(['fine.txt']);
+      await expect(fs.access(journalPath())).rejects.toThrow();
+    },
+  );
 
   it('when the turn cannot be recorded at all the journal stays and the folder stays busy', async () => {
     const { ws, turn, tracker } = await started({ 'a.ts': 'v0' }, { isProcessAlive: () => false });
@@ -510,7 +519,12 @@ describe('6. orphans', () => {
   }
 
   it('the pid and its start time reach the journal in one write', async () => {
+    const warnings: string[] = [];
     const tracker = env.tracker({
+      logger: {
+        ...silentLogger,
+        warn: (message, data) => warnings.push(`${message} ${JSON.stringify(data)}`),
+      },
       processStartTime: async () => {
         await sleep(150);
         return 'Mon Nov 10 10:00:00 2026';
@@ -526,7 +540,10 @@ describe('6. orphans', () => {
       if (seen.at(-1)?.pid === 4321) break;
       await sleep(10);
     }
-    expect(seen.at(-1)).toMatchObject({ pid: 4321, processStart: 'Mon Nov 10 10:00:00 2026' });
+    expect(seen.at(-1), warnings.join('\n')).toMatchObject({
+      pid: 4321,
+      processStart: 'Mon Nov 10 10:00:00 2026',
+    });
     expect(seen.every((j) => j.pid === null || j.processStart !== undefined)).toBe(true);
     await turn.end();
   });

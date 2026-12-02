@@ -19,6 +19,12 @@ afterEach(async () => {
   await rm(runDir, { recursive: true, force: true });
 });
 
+/** A new run directory, as each turn has: the files of a turn are never overwritten. */
+async function freshRunDir(): Promise<void> {
+  await rm(runDir, { recursive: true, force: true });
+  runDir = await mkdtemp(join(tmpdir(), 'invocation-'));
+}
+
 const readOnly: ExecutionProfile = { kind: 'read-only', webTools: false, planTool: false };
 
 function request(overrides: Partial<TurnRequest> = {}): TurnRequest {
@@ -188,6 +194,39 @@ describe('prepareInvocation args', () => {
       },
       sandbox: { enabled: true, autoAllowBashIfSandboxed: false },
     });
+  });
+
+  it('writes the auto-compact size into the settings of every kind of turn, and only when set', async () => {
+    await prepareInvocation(request({ autoCompactTokens: 200_000 }));
+    expect(await json('settings.json')).toMatchObject({
+      disableAllHooks: true,
+      autoCompactWindow: 200_000,
+    });
+    await freshRunDir();
+    await prepareInvocation(
+      request({
+        mode: 'agent',
+        autoCompactTokens: 150_000,
+        profile: {
+          kind: 'agent',
+          allowRules: [],
+          alwaysAskCommands: false,
+          sandbox: false,
+          sandboxLocked: false,
+        },
+      }),
+    );
+    expect(await json('settings.json')).toMatchObject({ autoCompactWindow: 150_000 });
+    await freshRunDir();
+    await prepareInvocation(request());
+    expect(await json('settings.json')).not.toHaveProperty('autoCompactWindow');
+  });
+
+  it('a compact turn keeps slash commands on, which every other read-only turn turns off', async () => {
+    const compact = await prepareInvocation(request({ compact: true }));
+    expect(compact.args).not.toContain('--disable-slash-commands');
+    await freshRunDir();
+    expect((await prepareInvocation(request())).args).toContain('--disable-slash-commands');
   });
 
   it('agent turn: the ask list names Monitor and Skill', async () => {
