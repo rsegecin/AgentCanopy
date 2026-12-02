@@ -104,7 +104,8 @@ describe('locating the executable', () => {
     expect(launch?.command).toBe(claude);
   });
 
-  it('skips a non-executable file on PATH', async () => {
+  // Windows has no executable bit to clear.
+  it.skipIf(process.platform === 'win32')('skips a non-executable file on PATH', async () => {
     await touch(join(binDir, 'claude'), false);
     const { exec } = fakeExec(GOOD);
     const { status } = await detectClaude({
@@ -532,24 +533,28 @@ describe('robustness', () => {
     expect(result.status.meetsMinimum).toBe(false);
   });
 
-  it('runs the real default exec against a script, without a shell', async () => {
-    const script = await touch(join(binDir, 'claude'));
-    await fs.writeFile(
-      script,
-      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.322 (Claude Code)"; exit 0; fi\n' +
-        'if [ "$1" = "auth" ]; then echo \'{"loggedIn":true,"authMethod":"claude.ai"}\'; exit 0; fi\n' +
-        'echo "error: option \'--resume-session-at <uuid>\' argument missing" >&2; exit 1\n',
-    );
-    const { status } = await detectClaude({
-      claudePath: script,
-      env: envFor(),
-      platform: process.platform === 'win32' ? 'linux' : process.platform,
-      homeDir,
-    });
-    expect(status.version).toBe('2.1.322');
-    expect(status.auth).toBe('signed-in');
-    expect(status.capabilities.forkAtMessage).toBe('exact');
-  });
+  // Windows cannot run a #! script without a shell.
+  it.skipIf(process.platform === 'win32')(
+    'runs the real default exec against a script, without a shell',
+    async () => {
+      const script = await touch(join(binDir, 'claude'));
+      await fs.writeFile(
+        script,
+        '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.322 (Claude Code)"; exit 0; fi\n' +
+          'if [ "$1" = "auth" ]; then echo \'{"loggedIn":true,"authMethod":"claude.ai"}\'; exit 0; fi\n' +
+          'echo "error: option \'--resume-session-at <uuid>\' argument missing" >&2; exit 1\n',
+      );
+      const { status } = await detectClaude({
+        claudePath: script,
+        env: envFor(),
+        platform: process.platform === 'win32' ? 'linux' : process.platform,
+        homeDir,
+      });
+      expect(status.version).toBe('2.1.322');
+      expect(status.auth).toBe('signed-in');
+      expect(status.capabilities.forkAtMessage).toBe('exact');
+    },
+  );
 });
 
 describe('claudeModels', () => {

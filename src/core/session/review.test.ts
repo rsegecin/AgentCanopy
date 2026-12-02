@@ -701,27 +701,31 @@ describe('rejecting everything', () => {
     expect(h.ui.callsOf('confirm')).toEqual([]);
   });
 
-  it('tells the user about files it could not reject', async () => {
-    const { h, view } = await reviewHarness([
-      editsScenario([{ name: 'sub/new.txt', content: 'made by the agent\n' }]),
-    ]);
-    await agentTurn(h, view);
-    await pendingEntries(view, 1);
-    const sub = join(h.workspace, 'sub');
-    await fs.chmod(sub, 0o500);
-    try {
-      view.send({ type: 'review.rejectAll', includePaths: [] });
-      await until('a toast', () => view.toasts.length === 1);
-      expect(view.toasts[0]).toEqual({
-        level: 'warning',
-        text: '1 change could not be rejected. It is still listed for review.',
-      });
-      expect(entry(view, 'sub/new.txt')?.status).toBe('pending');
-    } finally {
-      await fs.chmod(sub, 0o700);
-    }
-    view.expectMirror();
-  });
+  // A folder's mode does not stop writes on Windows.
+  it.skipIf(process.platform === 'win32')(
+    'tells the user about files it could not reject',
+    async () => {
+      const { h, view } = await reviewHarness([
+        editsScenario([{ name: 'sub/new.txt', content: 'made by the agent\n' }]),
+      ]);
+      await agentTurn(h, view);
+      await pendingEntries(view, 1);
+      const sub = join(h.workspace, 'sub');
+      await fs.chmod(sub, 0o500);
+      try {
+        view.send({ type: 'review.rejectAll', includePaths: [] });
+        await until('a toast', () => view.toasts.length === 1);
+        expect(view.toasts[0]).toEqual({
+          level: 'warning',
+          text: '1 change could not be rejected. It is still listed for review.',
+        });
+        expect(entry(view, 'sub/new.txt')?.status).toBe('pending');
+      } finally {
+        await fs.chmod(sub, 0o700);
+      }
+      view.expectMirror();
+    },
+  );
 });
 
 describe('telling the agent what was reverted', () => {
@@ -1156,27 +1160,31 @@ describe('rejecting through the controller, without a view message', () => {
       expect(view.toasts).toEqual([]);
     });
 
-    it('tells the user when previewed files could not be written, with the plural and the singular wording', async () => {
-      const { h, view } = await setup({
-        edits: [
-          { name: 'sub/one.txt', content: 'one\n' },
-          { name: 'sub/two.txt', content: 'two\n' },
-        ],
-      });
-      const sub = join(h.workspace, 'sub');
-      await fs.chmod(sub, 0o500);
-      try {
-        await rejectAll(h);
-        await until('the plural toast', () => view.toasts.length === 1);
-        expect(view.toasts[0]).toEqual({
-          level: 'warning',
-          text: '2 changes could not be rejected. They are still listed for review.',
+    // A folder's mode does not stop writes on Windows.
+    it.skipIf(process.platform === 'win32')(
+      'tells the user when previewed files could not be written, with the plural and the singular wording',
+      async () => {
+        const { h, view } = await setup({
+          edits: [
+            { name: 'sub/one.txt', content: 'one\n' },
+            { name: 'sub/two.txt', content: 'two\n' },
+          ],
         });
-      } finally {
-        await fs.chmod(sub, 0o700);
-      }
-      view.expectMirror();
-    });
+        const sub = join(h.workspace, 'sub');
+        await fs.chmod(sub, 0o500);
+        try {
+          await rejectAll(h);
+          await until('the plural toast', () => view.toasts.length === 1);
+          expect(view.toasts[0]).toEqual({
+            level: 'warning',
+            text: '2 changes could not be rejected. They are still listed for review.',
+          });
+        } finally {
+          await fs.chmod(sub, 0o700);
+        }
+        view.expectMirror();
+      },
+    );
 
     it('says so when there is nothing to reject', async () => {
       const { h, view } = await reviewHarness([textSpec()]);

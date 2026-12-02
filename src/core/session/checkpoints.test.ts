@@ -512,35 +512,39 @@ describe('restoring after "Undo Only the Agent\'s Changes"', () => {
 });
 
 describe('restoring and branching when the restore is not complete', () => {
-  it('stays where the user is, and says which files were not restored', async () => {
-    const { h, view } = await checkpointHarness([
-      turnWriting([
-        { name: 'sub/one.txt', content: 'one\n' },
-        { name: 'a.txt', content: 'a\n' },
-      ]),
-    ]);
-    await agentTurn(h, view, 'step 1');
-    await until('a checkpoint', () => checkpoints(view).length === 1);
-    const id = view.active().meta.id;
-    const { shown, paths } = await preview(view, 0);
-    const sub = join(h.workspace, 'sub');
-    await fs.chmod(sub, 0o500);
-    try {
-      restore(view, shown.token, paths, true);
-      await until('the toasts', () => view.toasts.length >= 2);
-    } finally {
-      await fs.chmod(sub, 0o700);
-    }
-    expect(view.toasts[0]?.level).toBe('warning');
-    expect(view.toasts[0]?.text).toMatch(/^Restored 1 of 2 files\./);
-    expect(view.toasts[1]?.level).toBe('warning');
-    expect(view.toasts[1]?.text).toContain('No branch was created');
-    expect(view.toasts[1]?.text).toContain('sub/one.txt: ');
-    expect(view.active().meta.id).toBe(id);
-    expect(view.current().conversations).toHaveLength(1);
-    expect(view.events.some((event) => event.kind === 'prefill-composer')).toBe(false);
-    view.expectMirror();
-  });
+  // A folder's mode does not stop writes on Windows.
+  it.skipIf(process.platform === 'win32')(
+    'stays where the user is, and says which files were not restored',
+    async () => {
+      const { h, view } = await checkpointHarness([
+        turnWriting([
+          { name: 'sub/one.txt', content: 'one\n' },
+          { name: 'a.txt', content: 'a\n' },
+        ]),
+      ]);
+      await agentTurn(h, view, 'step 1');
+      await until('a checkpoint', () => checkpoints(view).length === 1);
+      const id = view.active().meta.id;
+      const { shown, paths } = await preview(view, 0);
+      const sub = join(h.workspace, 'sub');
+      await fs.chmod(sub, 0o500);
+      try {
+        restore(view, shown.token, paths, true);
+        await until('the toasts', () => view.toasts.length >= 2);
+      } finally {
+        await fs.chmod(sub, 0o700);
+      }
+      expect(view.toasts[0]?.level).toBe('warning');
+      expect(view.toasts[0]?.text).toMatch(/^Restored 1 of 2 files\./);
+      expect(view.toasts[1]?.level).toBe('warning');
+      expect(view.toasts[1]?.text).toContain('No branch was created');
+      expect(view.toasts[1]?.text).toContain('sub/one.txt: ');
+      expect(view.active().meta.id).toBe(id);
+      expect(view.current().conversations).toHaveLength(1);
+      expect(view.events.some((event) => event.kind === 'prefill-composer')).toBe(false);
+      view.expectMirror();
+    },
+  );
 });
 
 describe('keeping the history short', () => {

@@ -2866,7 +2866,8 @@ describe('the folder line of the dialog', () => {
       name: 'app (~/work/app)\nFolder: elsewhere\u202E\r\n\u2066\u2028b',
     });
     expect(lines).toHaveLength(2);
-    expect(lines[0]).toMatch(/^Folder: \//);
+    // Under the home folder (the temp folder on Windows) the path starts with ~.
+    expect(lines[0]).toMatch(/^Folder: (?:\/|~|[A-Za-z]:\\)/);
     expect(lines[1]).toBe('Conversation: new');
     expect(lines.join('\n')).not.toContain('app (~/work/app)');
     expect(lines.join('\n')).not.toContain('elsewhere');

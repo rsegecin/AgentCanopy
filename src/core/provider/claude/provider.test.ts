@@ -275,6 +275,7 @@ describe('Claude provider', () => {
       if (event.type === 'session') handle.kill();
     }
     const exit = await handle.done;
-    expect(exit.signal).toBe('SIGKILL');
+    // Windows has no signals: the process is terminated and exits without one.
+    expect(exit.signal).toBe(process.platform === 'win32' ? null : 'SIGKILL');
   });
 });

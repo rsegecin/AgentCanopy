@@ -131,7 +131,7 @@ describe('decide: read tools', () => {
       [
         'a sibling with the folder name as a prefix',
         () => `${folder}-evil/x`,
-        () => `${folder}-evil/x`,
+        () => join(`${folder}-evil`, 'x'),
       ],
       [
         'a symlink inside pointing out',
@@ -252,8 +252,16 @@ describe('decide: read tools', () => {
       }
     });
 
-    it.each([
-      ['/etc/*', async () => `${await fs.realpath('/etc')}/*`],
+    it.each<[string, string | (() => string | Promise<string>)]>([
+      // There is no /etc on Windows.
+      ...(process.platform === 'win32'
+        ? []
+        : [
+            ['/etc/*', async () => `${await fs.realpath('/etc')}/*`] as [
+              string,
+              () => Promise<string>,
+            ],
+          ]),
       ['/*', '/*'],
       ['../../**/*', () => `${join(folder, '..', '..')}/**/*`],
       ['src/../../x/*', () => `${join(root, 'x')}/*`],
@@ -380,7 +388,8 @@ describe('decide: read tools', () => {
   describe('the prompt fields', () => {
     it('escapes the detail and offers only allow-once and deny', async () => {
       const name = 'bad‮gnp.txt\nsecond line';
-      await fs.writeFile(join(outside, name), 'x');
+      // Windows cannot name a file with a line break; the file need not exist to ask.
+      if (process.platform !== 'win32') await fs.writeFile(join(outside, name), 'x');
       const { prompts } = await run('Read', { file_path: join(outside, name) }, DENY);
       expect(prompts).toHaveLength(1);
       const prompt = prompts[0];

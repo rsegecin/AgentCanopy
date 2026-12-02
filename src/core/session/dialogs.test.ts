@@ -126,7 +126,8 @@ describe('text from the model and the workspace in native dialogs', () => {
     await until('the question', () => h.ui.callsOf('confirm').length === 1);
     const { detail } = h.ui.callsOf('confirm')[0]?.[0] as { detail: string };
     expect(detail).toContain('- ev\\u{202E}il.txt');
-    expect(detail).toContain('- line break.txt');
+    // Windows cannot name a file with a line break.
+    if (process.platform !== 'win32') expect(detail).toContain('- line break.txt');
     expectPlain(detail);
     view.expectMirror();
 
