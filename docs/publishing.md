@@ -1,6 +1,6 @@
 # Publishing to the VS Code Marketplace
 
-This page is for the maintainer who publishes AgentCanopy. AgentCanopy is not on the Marketplace yet; today it is installed from a VSIX built from source. Nothing here has been run against the Marketplace, so check each step against Microsoft's current documentation.
+This page is for the maintainer who publishes AgentCanopy. Publishing is done by `.github/workflows/release.yml`: push a tag `v<version>` that matches `package.json`, and the workflow checks, packages and publishes that version. Nothing here had been run against the Marketplace when it was written, so check each step against Microsoft's current documentation.
 
 ## Build a VSIX
 
@@ -70,7 +70,7 @@ jobs:
 
 `npx @vscode/vsce publish --azure-credential --packagePath <file>.vsix` authenticates with Microsoft Entra ID. It needs credentials that Entra ID accepts for your publisher; see Microsoft's documentation for how to set them up.
 
-The workflow above is a sketch of this project's setup, not a tested file. This repository's CI (`.github/workflows/ci.yml`) builds and uploads a VSIX but does not publish.
+`.github/workflows/release.yml` is this workflow in full. It also checks that the tag matches the version, runs the checks, publishes as a pre-release, and runs `@vscode/vsce@4.1.1`, because the project's own `vsce` 3.x has no `--oidc`. The trusted publishing policy names `rsegecin/AgentCanopy`, the workflow `release.yml` and the environment `release`. That environment only accepts tags matching `v*`. `.github/workflows/ci.yml` builds and uploads a VSIX but does not publish.
 
 ## Pre-publish checklist
 

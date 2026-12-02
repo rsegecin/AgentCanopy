@@ -1,0 +1,41 @@
+name: Release
+
+# Pushing a tag such as v0.1.11 publishes that version to the VS Code Marketplace.
+# Authentication is Marketplace trusted publishing (OIDC): no stored token. The Marketplace policy
+# names this file and the `release` environment, so renaming either breaks publishing.
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: The tag matches the version in package.json
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, package.json $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: npm run package
+      # The project's vsce (3.x) has no --oidc; 4.1.1 is the first checked version that does.
+      # shortcut: --pre-release until a release is checked on Windows, then drop it.
+      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --pre-release --packagePath "agentcanopy-$VERSION.vsix"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agentcanopy-${{ env.VERSION }}.vsix
+          path: agentcanopy-${{ env.VERSION }}.vsix
+          if-no-files-found: error

@@ -5,6 +5,14 @@
   "description": "AI coding agents in standard VS Code: Ask, Plan and Agent modes with reviewable changes",
   "license": "MIT",
   "publisher": "canopy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rsegecin/AgentCanopy.git"
+  },
+  "homepage": "https://github.com/rsegecin/AgentCanopy#readme",
+  "bugs": {
+    "url": "https://github.com/rsegecin/AgentCanopy/issues"
+  },
   "engines": {
     "vscode": "^1.106.0"
   },

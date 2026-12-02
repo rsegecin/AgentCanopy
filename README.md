@@ -13,18 +13,22 @@ Using AgentCanopy consumes your own Claude Code usage: subscription limits or AP
 - A trusted workspace folder. Nothing runs in an untrusted workspace or in a window with no folder open.
 - Node.js 22 or newer, only to build the extension from source.
 
-AgentCanopy is tested on macOS. Windows and Linux are covered by the CI configuration, which has not been run yet. See [docs/limitations.md](docs/limitations.md).
+AgentCanopy is tested on macOS. CI runs the tests on macOS, Linux and Windows. See [docs/limitations.md](docs/limitations.md).
 
-## Install from source
+## Install
 
-AgentCanopy is not published to the Marketplace yet. Build a VSIX from a clone of this repository:
+Search for **AgentCanopy** in the Extensions view and install it. It is published as a pre-release version.
+
+### From source
+
+Build a VSIX from a clone of this repository:
 
 ```sh
 npm install
 npm run package
 ```
 
-This writes `agentcanopy-0.1.0.vsix` to the repository root. In VS Code, run **Extensions: Install from VSIX...** from the Command Palette and pick that file.
+This writes `agentcanopy-<version>.vsix` to the repository root. In VS Code, run **Extensions: Install from VSIX...** from the Command Palette and pick that file.
 
 ## First use
 
