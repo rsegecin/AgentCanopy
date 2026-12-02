@@ -681,7 +681,9 @@ export async function createHarness(options: HarnessOptions = {}): Promise<Harne
       for (const view of views) view.dispose();
       for (const handle of handles) {
         await Promise.race([handle.done, sleep(5000)]);
-        if (handle.pid !== undefined) expect(isAlive(handle.pid)).toBe(false);
+        // Windows can still open an exited process for a moment after its exit is reported.
+        const { pid } = handle;
+        if (pid !== undefined) await until('the process to be gone', () => !isAlive(pid), 2000);
       }
       for (const fake of fakes) await fake.dispose();
       if (!options.reuse) await fs.rm(root, { recursive: true, force: true });
