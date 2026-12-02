@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { FolderKey } from '../../../shared';
 import { silentLogger, type Logger } from '../../contracts';
 import { exactCommandRule } from './commands';
+import { renameReplacing } from '../../util/files';
 
 export const MAX_RULES_PER_FOLDER = 200;
 const MAX_RULE_LENGTH = 500;
@@ -87,7 +88,7 @@ export function createRuleStore(options: { dir: string; logger?: Logger }): Rule
     const temp = join(dir, `.${key}.${randomBytes(6).toString('hex')}.tmp`);
     try {
       await fs.writeFile(temp, `${JSON.stringify({ allow }, null, 2)}\n`, { mode: 0o600 });
-      await fs.rename(temp, target);
+      await renameReplacing(temp, target);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => undefined);
       throw error;

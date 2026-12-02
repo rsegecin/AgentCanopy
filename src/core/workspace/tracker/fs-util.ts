@@ -1,6 +1,7 @@
 import { constants, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
+import { renameReplacing } from '../../util/files';
 
 export { errorCode, isVanished } from '../store/internal';
 
@@ -27,7 +28,7 @@ export async function writeFileAtomicWithMode(
   }
   await handle.close();
   try {
-    await fs.rename(tmp, path);
+    await renameReplacing(tmp, path);
   } catch (error) {
     await fs.rm(tmp, { force: true });
     throw error;

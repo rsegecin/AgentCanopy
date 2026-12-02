@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { FolderKey } from '../../../shared';
 import { silentLogger, type Logger } from '../../contracts';
+import { renameReplacing } from '../../util/files';
 
 const FOLDER_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const FILE_NAME = /^([A-Za-z0-9_-]{1,64})\.json$/;
@@ -84,7 +85,7 @@ export function createProjectConfigDecisions(options: {
         const temp = join(dir, `.${folderKey}.${randomBytes(6).toString('hex')}.tmp`);
         try {
           await fs.writeFile(temp, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 });
-          await fs.rename(temp, target);
+          await renameReplacing(temp, target);
         } catch (error) {
           await fs.rm(temp, { force: true }).catch(() => undefined);
           throw error;

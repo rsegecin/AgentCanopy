@@ -6,6 +6,7 @@ import { PermissionSwitchSchema, type FolderKey, type PermissionSwitch } from '.
 import { silentLogger, type Logger } from '../../contracts';
 import { exactPowerShellCommand } from '../agent/commands';
 import { escapeOneLine } from '../readonly/escape';
+import { renameReplacing } from '../../util/files';
 
 export const MAX_GRANTS_PER_FOLDER = 200;
 const MAX_PATH_LENGTH = 4096;
@@ -195,7 +196,7 @@ export function createGrantStore(options: { dir: string; logger?: Logger }): Gra
     const content = { version: 1, switches: state.switches, grants: state.grants };
     try {
       await fs.writeFile(temp, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 });
-      await fs.rename(temp, target);
+      await renameReplacing(temp, target);
     } catch (error) {
       await fs.rm(temp, { force: true }).catch(() => undefined);
       throw error;

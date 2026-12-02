@@ -1,11 +1,12 @@
 import { promises as fs } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   LineAppender,
   readJsonLines,
   redact,
+  renameReplacing,
   secretsEqual,
   writeFileAtomic,
   writeNewPrivateFile,
@@ -16,6 +17,7 @@ beforeEach(async () => {
   dir = await fs.mkdtemp(join(tmpdir(), 'agc-util-'));
 });
 afterEach(async () => {
+  vi.restoreAllMocks();
   await fs.rm(dir, { recursive: true, force: true });
 });
 
@@ -55,5 +57,38 @@ describe('file utilities', () => {
     expect(text).not.toMatch(/sk-ant-abc|someone@|abcdefghijkl/);
     expect(secretsEqual('a', 'a')).toBe(true);
     expect(secretsEqual('a', 'b')).toBe(false);
+  });
+});
+
+describe('renameReplacing', () => {
+  const busy = (): NodeJS.ErrnoException => Object.assign(new Error('EPERM'), { code: 'EPERM' });
+
+  it('retries a rename that Windows refuses while the target is open, then replaces it', async () => {
+    const from = join(dir, 'new');
+    const to = join(dir, 'target');
+    await fs.writeFile(from, 'new');
+    await fs.writeFile(to, 'old');
+    const rename = fs.rename.bind(fs);
+    const spy = vi
+      .spyOn(fs, 'rename')
+      .mockRejectedValueOnce(busy())
+      .mockRejectedValueOnce(busy())
+      .mockImplementation(rename);
+    await renameReplacing(from, to, 'win32');
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(await fs.readFile(to, 'utf8')).toBe('new');
+  });
+
+  it('gives up after its retries, and fails at once elsewhere or for another error', async () => {
+    const spy = vi.spyOn(fs, 'rename').mockRejectedValue(busy());
+    await expect(renameReplacing('a', 'b', 'win32')).rejects.toThrow('EPERM');
+    expect(spy).toHaveBeenCalledTimes(10);
+    spy.mockClear();
+    await expect(renameReplacing('a', 'b', 'linux')).rejects.toThrow('EPERM');
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockClear();
+    spy.mockRejectedValue(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }));
+    await expect(renameReplacing('a', 'b', 'win32')).rejects.toThrow('ENOENT');
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
