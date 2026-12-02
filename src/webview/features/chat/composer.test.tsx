@@ -1551,3 +1551,56 @@ describe('Composer Auto switch', () => {
     expect(auto().disabled).toBe(false);
   });
 });
+
+describe('Composer context meter', () => {
+  const usage = (contextTokens: number) => ({
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    contextTokens,
+    contextWindow: 1_000_000,
+  });
+  const meter = () => screen.queryByRole('button', { name: /^Context:/ });
+
+  it('shows the latest context size and compacts on click', () => {
+    const { host } = renderWithHost(
+      <Composer />,
+      makeState({
+        active: makeActive('c1', {
+          meta: { sessionId: 's1', mode: 'plan' },
+          turns: [makeTurn({ usage: usage(40_000) }), makeTurn({ usage: usage(162_300) })],
+        }),
+      }),
+    );
+    expect(meter()?.textContent).toBe('162K / 1M');
+    expect(meter()?.className).toContain('composer-meter--heavy');
+    fireEvent.click(meter() as HTMLElement);
+    expect(host.postedOf('turn.send')).toEqual([
+      {
+        type: 'turn.send',
+        conversationId: convId('c1'),
+        text: '/compact',
+        mode: 'plan',
+        model: 'default',
+      },
+    ]);
+  });
+
+  it('is hidden without a session or a reported size, and disabled while a turn runs', () => {
+    renderWithHost(<Composer />, makeState({ active: makeActive('c1', { turns: [makeTurn()] }) }));
+    expect(meter()).toBeNull();
+    cleanup();
+    renderWithHost(
+      <Composer />,
+      makeState({
+        active: makeActive('c1', {
+          meta: { sessionId: 's1' },
+          turns: [makeTurn({ status: 'running', usage: usage(5_000) })],
+        }),
+      }),
+    );
+    expect(meter()?.className).not.toContain('composer-meter--heavy');
+    expect((meter() as HTMLButtonElement).disabled).toBe(true);
+  });
+});

@@ -25,6 +25,16 @@ export const RawInitSchema = z.looseObject({
 });
 export type RawInit = z.infer<typeof RawInitSchema>;
 
+export const RawCompactBoundarySchema = z.looseObject({
+  compact_metadata: z
+    .looseObject({
+      trigger: z.string().nullish(),
+      pre_tokens: z.number().nullish(),
+      post_tokens: z.number().nullish(),
+    })
+    .nullish(),
+});
+
 export const RawSessionStateSchema = z.looseObject({ state: z.string() });
 
 export const RawStatusSchema = z.looseObject({ status: z.string().nullish() });

@@ -96,6 +96,18 @@ function findBlocker(
 }
 
 const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+/** From here every request re-reads enough that compacting or a new conversation is worth it. */
+const HEAVY_CONTEXT_TOKENS = 150_000;
+const COMPACT_TITLE =
+  'Context: what Claude re-reads on every request. Click to compact it into a summary (as /compact). ' +
+  'Type /clear to start a new conversation.';
+
+/** 3842 → "4K", 1000000 → "1M". */
+export function formatTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
+  return `${Math.max(1, Math.round(tokens / 1000))}K`;
+}
+
 export function Composer() {
   const { ui, store } = useApp();
   const post = usePost();
@@ -114,6 +126,10 @@ export function Composer() {
         s.active.asides.some((a) => a.prompts.some((p) => p.state === 'pending'))),
   );
   const turns = useViewState((s) => s.active?.turns);
+  // The latest turn that reported its context size; a compact turn reports the size after it.
+  const context = useViewState(
+    (s) => s.active?.turns.findLast((t) => t.usage?.contextTokens !== undefined)?.usage,
+  );
   const configPending = useViewState((s) => s.review.configChanges.length > 0);
   const hasQueued = useViewState((s) => s.active?.queued != null);
   const autoOffered = useViewState((s) => s.agentAuto.offered);
@@ -627,6 +643,35 @@ export function Composer() {
               }}
             />
           </div>
+
+          {context?.contextTokens !== undefined && meta?.sessionId !== undefined && (
+            <button
+              type="button"
+              className={`composer-meter${context.contextTokens >= HEAVY_CONTEXT_TOKENS ? ' composer-meter--heavy' : ''}`}
+              disabled={running || blocker !== null}
+              title={COMPACT_TITLE}
+              aria-label={`Context: about ${formatTokens(context.contextTokens)} tokens${
+                context.contextWindow !== undefined
+                  ? ` of ${formatTokens(context.contextWindow)}`
+                  : ''
+              }. Compact the conversation`}
+              onClick={() => {
+                post({
+                  type: 'turn.send',
+                  conversationId: meta.id,
+                  text: '/compact',
+                  mode,
+                  model: model === '' ? 'default' : model,
+                });
+              }}
+            >
+              <Icon name="fold" />
+              <span>
+                {formatTokens(context.contextTokens)}
+                {context.contextWindow !== undefined && ` / ${formatTokens(context.contextWindow)}`}
+              </span>
+            </button>
+          )}
 
           <div className="composer-actions">
             {running && conversationId !== undefined && (

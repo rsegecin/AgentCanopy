@@ -243,6 +243,37 @@ describe('push: system events', () => {
     ]);
   });
 
+  it('reads the trigger and the sizes of a compaction, and takes the new size as the context', () => {
+    const mapper = createClaudeEventMapper({ resuming: true });
+    const boundary = mapper.push(
+      JSON.stringify({
+        type: 'system',
+        subtype: 'compact_boundary',
+        compact_metadata: { trigger: 'manual', pre_tokens: 20561, post_tokens: 3842 },
+      }),
+    );
+    expect(boundary).toEqual([
+      {
+        type: 'status',
+        state: 'compacting',
+        detail: 'compact_boundary',
+        compacted: { trigger: 'manual', preTokens: 20561, postTokens: 3842 },
+      },
+    ]);
+    const [result] = mapper.push(
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, usage: {} }),
+    );
+    expect(result).toMatchObject({ type: 'result', usage: { contextTokens: 3842 } });
+    expect(push({ type: 'system', subtype: 'compact_boundary', compact_metadata: null })).toEqual([
+      {
+        type: 'status',
+        state: 'compacting',
+        detail: 'compact_boundary',
+        compacted: { trigger: 'unknown' },
+      },
+    ]);
+  });
+
   it('maps session state changes and ignores other states', () => {
     expect(push({ type: 'system', subtype: 'session_state_changed', state: 'idle' })).toEqual([
       { type: 'status', state: 'idle' },

@@ -16,6 +16,7 @@ import {
   RawApiRetrySchema,
   RawAssistantSchema,
   RawBaseSchema,
+  RawCompactBoundarySchema,
   RawContentDeltaSchema,
   RawHookSchema,
   RawInitSchema,
@@ -181,8 +182,26 @@ export function createClaudeEventMapper(options: ClaudeEventMapperOptions): Clau
           },
         ];
       }
-      case 'compact_boundary':
-        return [{ type: 'status', state: 'compacting', detail: 'compact_boundary' }];
+      case 'compact_boundary': {
+        const r = parse(RawCompactBoundarySchema, raw, 'system/compact_boundary');
+        if (!r.ok) return r.events;
+        const m = r.data.compact_metadata;
+        const trigger = m?.trigger === 'manual' || m?.trigger === 'auto' ? m.trigger : 'unknown';
+        // The session now holds the summary: until the next request, that is its size.
+        if (typeof m?.post_tokens === 'number') contextTokens = m.post_tokens;
+        return [
+          {
+            type: 'status',
+            state: 'compacting',
+            detail: 'compact_boundary',
+            compacted: {
+              trigger,
+              ...(typeof m?.pre_tokens === 'number' ? { preTokens: m.pre_tokens } : {}),
+              ...(typeof m?.post_tokens === 'number' ? { postTokens: m.post_tokens } : {}),
+            },
+          },
+        ];
+      }
       default:
         return unknownOnce(subtype === undefined ? 'system' : `system/${subtype}`);
     }

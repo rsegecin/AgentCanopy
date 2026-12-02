@@ -70,7 +70,7 @@ import { displayHashOf } from './prompts';
 import type { PendingPrompt } from './prompts';
 import { previewOf } from './state';
 import type { ConvRuntime, SessionState } from './state';
-import { TEXT, errorSentence, formatResetTime, resultSentence } from './text';
+import { TEXT, compactedNotice, errorSentence, formatResetTime, resultSentence } from './text';
 
 /** The assistant message is written at most this often while it changes. */
 const PERSIST_INTERVAL_MS = 1000;
@@ -155,6 +155,8 @@ export interface TurnStart {
   text: string;
   /** What the provider is asked, when that differs from `text` (the execution prompt of a plan). */
   promptText?: string;
+  /** The turn only compacts the session it resumes, with these focus instructions (may be empty). */
+  compact?: { focus: string };
   mode: Mode;
   model: string;
   attachments: Attachment[];
@@ -471,6 +473,12 @@ export class TurnRun {
     const { plan, meta } = this.runtime.data;
     const revertedPaths = this.revertedPaths;
     this.planDigest = undefined;
+    if (this.input.compact) {
+      // The provider's own command, alone: a context block in front would make it plain text.
+      const focus = this.input.compact.focus.trim();
+      this.prompt = focus.length > 0 ? `/compact ${focus}` : '/compact';
+      return;
+    }
     this.prompt = composePrompt({
       mode,
       text: this.input.promptText ?? text,
@@ -736,6 +744,7 @@ export class TurnRun {
       profile: this.profile,
       host: registration.endpoint,
       systemPromptAppend: SYSTEM_PROMPT_APPEND,
+      ...(this.input.compact ? { compact: true as const } : {}),
       runDir: this.runDir,
     };
     const handle = this.input.provider.startTurn(request);
@@ -859,6 +868,7 @@ export class TurnRun {
   /** A turn that could have saved a plan, in a conversation that has none, and did not try. */
   private expectedPlan(): boolean {
     if (this.input.mode !== 'plan' || !this.offersPlanTool() || this.planToolCalled) return false;
+    if (this.input.compact) return false;
     const plan = this.runtime.data.plan;
     return plan === null || plan.versions.length === 0;
   }
@@ -1193,6 +1203,7 @@ export class TurnRun {
         return undefined;
       case 'status':
         this.onStatus(event.state);
+        if (event.compacted) this.addNotice('info', compactedNotice(event.compacted));
         return undefined;
       case 'retry':
         this.setActivity(`Retrying (${event.attempt} of ${event.maxRetries})…`);
@@ -1283,7 +1294,9 @@ export class TurnRun {
       (this.session.ref.kind === 'resume' || this.session.ref.kind === 'fork') &&
       !this.retried &&
       !this.sawOutput &&
-      !this.cancelRequested
+      !this.cancelRequested &&
+      // A new session has nothing to compact.
+      !this.input.compact
     ) {
       return 'retry';
     }

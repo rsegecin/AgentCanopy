@@ -96,6 +96,11 @@ export interface TurnRequest {
   host: HostEndpoint;
   /** Constant text appended to the provider's system prompt. */
   systemPromptAppend: string;
+  /**
+   * The turn only compacts the session it resumes: `prompt` is the provider's own compact command,
+   * which runs no tools. Absent on every other turn.
+   */
+  compact?: true;
   /** An existing private directory (mode 0700) where the adapter writes this turn's config files. */
   runDir: string;
 }

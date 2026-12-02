@@ -253,7 +253,8 @@ export async function prepareInvocation(request: TurnRequest): Promise<PreparedI
         ? 'Read,Grep,Glob,AskUserQuestion,WebSearch,WebFetch'
         : 'Read,Grep,Glob,AskUserQuestion',
       '--strict-mcp-config',
-      '--disable-slash-commands',
+      // Also turns off the built-in /compact, which a compact turn is.
+      ...(request.compact ? [] : ['--disable-slash-commands']),
       '--no-chrome',
     );
     if (profile.planTool && host.planToolName !== undefined) {

@@ -30,6 +30,8 @@ export const TEXT = {
   guardFailed: 'AgentCanopy could not check this turn and stopped it.',
   sessionLost:
     'Claude Code no longer has this session, so the conversation continues with its visible messages as context.',
+  nothingToCompact:
+    'There is nothing to compact yet: Claude Code has no session for this conversation. Send a message first.',
   planNewSession:
     'The plan runs in a new Claude Code session that holds only the plan and your decisions, not the conversation before it.',
   policyFailed: 'AgentCanopy could not decide on this request.',
@@ -150,6 +152,24 @@ function firstLine(text: string): string {
 }
 
 /** The sentence for a failure category. `providerMessage` is used only for categories without a fixed sentence. */
+/** Said on the turn when Claude Code compacted the session, by request or on its own. */
+export function compactedNotice(compacted: {
+  trigger: string;
+  preTokens?: number;
+  postTokens?: number;
+}): string {
+  const who =
+    compacted.trigger === 'auto'
+      ? 'Claude Code compacted the conversation on its own because its context was full'
+      : 'Claude Code compacted the conversation';
+  const k = (tokens: number): string => `${Math.max(1, Math.round(tokens / 1000))}K`;
+  const sizes =
+    compacted.preTokens !== undefined && compacted.postTokens !== undefined
+      ? `: about ${k(compacted.preTokens)} tokens of context became ${k(compacted.postTokens)}`
+      : '';
+  return `${who}${sizes}. Earlier messages stay visible here, but Claude now works from a summary of them.`;
+}
+
 export function errorSentence(
   category: ErrorCategory | undefined,
   model: string,

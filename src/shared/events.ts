@@ -64,6 +64,8 @@ export interface StatusEvent {
   type: 'status';
   state: 'running' | 'idle' | 'compacting' | 'retrying';
   detail?: string;
+  /** Set when the provider has just compacted the session. */
+  compacted?: { trigger: 'manual' | 'auto' | 'unknown'; preTokens?: number; postTokens?: number };
 }
 
 export interface TextDeltaEvent {

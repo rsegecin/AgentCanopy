@@ -106,6 +106,32 @@
   display: flex;
   gap: 2px;
 }
+.composer-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.composer-meter:hover:not(:disabled) {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+.composer-meter:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+.composer-meter:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.composer-meter--heavy {
+  color: var(--vscode-editorWarning-foreground);
+}
 .composer-actions {
   display: flex;
   flex-wrap: wrap;

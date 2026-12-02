@@ -220,6 +220,19 @@ function assertNever(value: never): never {
   throw new Error(`unhandled message ${typeOf(value)}`);
 }
 
+/**
+ * The chat commands the composer understands, as in Claude Code: `/clear` starts a new conversation
+ * and `/compact [focus]` asks Claude Code to summarize the session. Anything else is a message.
+ */
+export function chatCommand(
+  text: string,
+): { kind: 'clear' } | { kind: 'compact'; focus: string } | undefined {
+  const match = /^\/(clear|compact)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  if (!match) return undefined;
+  if (match[1] === 'clear') return match[2] === undefined ? { kind: 'clear' } : undefined;
+  return { kind: 'compact', focus: match[2]?.trim() ?? '' };
+}
+
 class Controller implements AppController {
   private readonly deps: AppDeps;
   private readonly logger: Logger;
@@ -2048,6 +2061,15 @@ class Controller implements AppController {
       return refuse(text);
     };
 
+    const command = chatCommand(message.text);
+    if (command?.kind === 'clear') {
+      // As the "+" button: a new conversation, so the next message starts with an empty context.
+      if (view) {
+        this.startDraft(view, undefined);
+        view.event({ kind: 'focus-composer' });
+      }
+      return true;
+    }
     if (!env.trusted()) return refuse(TEXT.untrustedRefusal);
     const folders = env.folders();
     if (folders.length === 0) return refuse(TEXT.noFolder);
@@ -2069,6 +2091,14 @@ class Controller implements AppController {
       if (!runtime) return refuse(TEXT.conversationGone);
     }
     if (this.disposed) return false;
+    if (command?.kind === 'compact') {
+      // Only a session Claude Code already holds can be compacted, and never beside a running turn.
+      const meta = runtime?.data.meta;
+      if (meta?.sessionId === undefined || meta.fork?.exactness === 'pending') {
+        return refuse(TEXT.nothingToCompact);
+      }
+      if (view?.creating || (runtime && this.isBusy(runtime.id))) return refuse(TEXT.turnRunning);
+    }
     if (view?.creating || (runtime && this.isBusy(runtime.id))) {
       // A turn runs in the conversation and nothing else holds it: Agent and Plan messages wait for
       // it, and a question in Ask mode runs alongside it as a side question.
@@ -2232,7 +2262,9 @@ class Controller implements AppController {
 
     // The sending view's attachments go into the message. They are taken before the view shows the
     // new conversation, which would clear them.
-    const fromDraft = !options.queuedInput && !options.noAttachments && view !== undefined;
+    // A compact turn leaves the draft's attachments for the next message.
+    const fromDraft =
+      !options.queuedInput && !options.noAttachments && command === undefined && view !== undefined;
     const taken = options.queuedInput
       ? [...options.queuedInput.attachments]
       : fromDraft
@@ -2259,6 +2291,7 @@ class Controller implements AppController {
       settings,
       text: message.text,
       ...(promptText !== undefined ? { promptText } : {}),
+      ...(command?.kind === 'compact' ? { compact: { focus: command.focus } } : {}),
       mode: message.mode,
       model: message.model,
       attachments,
